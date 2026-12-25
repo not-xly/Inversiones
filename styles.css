@@ -476,10 +476,13 @@ li + li .row::before {
 .row-side span {
   display: block;
   overflow: hidden;
-  line-height: 1.35;
+  line-height: 19px; /* igual a ambos lados, para que las líneas queden a la misma altura */
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.row-text .row-name,
+.row-side .row-value { line-height: 22px; }
 
 .row-name {
   font-size: 16px;

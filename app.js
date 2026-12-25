@@ -564,7 +564,7 @@
     const last = [];
     if (item.start) last.push(`Desde ${monthYear(item.start)}`);
     if (item.value) last.push(`${percent.format(item.weight)} ${current ? 'de cartera' : 'del total'}`);
-    if (last.length) details.push(last.join(' · '));
+    if (last.length) details.unshift(last.join(' · ')); // la compra, a la altura de la ganancia
     return makeRow(item.asset.name, details, item.last ? euro.format(item.value) : 'Sin datos', item.gain, item.ratio, () => openFund(item.asset));
   }
 
