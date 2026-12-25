@@ -647,6 +647,10 @@ li + li .row::before {
   background: var(--fill);
 }
 
+.segmented[hidden] { display: none; }
+
+#order { margin-top: 12px; }
+
 .segmented button {
   flex: 1;
   height: 32px;

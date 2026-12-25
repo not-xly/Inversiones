@@ -92,7 +92,8 @@
     // aside: activos fuera de la lista (quitados, o solo en estudio en el comparador)
     const aside = [...new Set((Array.isArray(raw?.aside) ? raw.aside : []).filter((i) => typeof i === 'string'))];
     const since = isDate(raw?.since) ? raw.since : ''; // '' = 1 de enero del año en curso
-    return { holdings, groups, compare, assets, aside, since };
+    const order = raw?.order === 'ratio' ? 'ratio' : ''; // orden de la lista: '' = por valor (en investigación, por nombre)
+    return { holdings, groups, compare, assets, aside, since, order };
   }
 
   function example() {
@@ -605,12 +606,27 @@
     $('note').textContent = parts.join(' ');
   }
 
+  // El orden solo afecta a la lista: la tarta va siempre por peso
+  function sorted(items, research) {
+    const byName = (a, b) => COLLATOR.compare(a.asset.name, b.asset.name);
+    // Los que no tienen rentabilidad quedan al final
+    const rank = (i) => i.ratio ?? -Infinity;
+    if (data.order === 'ratio') return [...items].sort((a, b) => (rank(a) === rank(b) ? byName(a, b) : rank(b) - rank(a)));
+    return research ? [...items].sort(byName) : items;
+  }
+
+  function renderOrder(count, research) {
+    $('order').hidden = count < 2;
+    segmented($('order'), [['', research ? 'Por nombre' : 'Por valor'], ['ratio', 'Por rentabilidad']], data.order, (order) => {
+      if (commit({ ...data, order })) render();
+    });
+  }
+
   function render() {
     const group = data.groups.find((g) => g.id === current);
     const research = current === RESEARCH;
     if (!group && !research) current = '';
     const p = research ? portfolio(null, researched()) : portfolio(group?.isins);
-    if (research) p.items.sort((a, b) => COLLATOR.compare(a.asset.name, b.asset.name));
     renderTabs();
     if (research) {
       renderResearch(p);
@@ -621,7 +637,8 @@
     }
     renderPie(research ? [] : p.items);
     $('list').hidden = !p.items.length;
-    $('list').replaceChildren(...p.items.map(research ? buildResearchRow : buildRow));
+    renderOrder(p.items.length, research);
+    $('list').replaceChildren(...sorted(p.items, research).map(research ? buildResearchRow : buildRow));
     renderNote(p);
   }
 
