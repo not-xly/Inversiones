@@ -16,15 +16,20 @@
   const { isIsin, fold } = window.Market;
 
   const $ = (id) => document.getElementById(id);
-  const euro = new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'EUR', useGrouping: 'always' });
-  const price = new Intl.NumberFormat('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2, useGrouping: 'always' });
+  // En pantalla los importes van sin decimales; los cálculos y el Excel usan la cifra exacta
+  const euro = new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0, useGrouping: 'always' });
+  const price = new Intl.NumberFormat('es-ES', { maximumFractionDigits: 0, useGrouping: 'always' });
+  const amount = new Intl.NumberFormat('es-ES', { maximumFractionDigits: 6, useGrouping: 'always' });
   const percent = new Intl.NumberFormat('es-ES', { style: 'percent', minimumFractionDigits: 1, maximumFractionDigits: 1 });
   const change = new Intl.NumberFormat('es-ES', { style: 'percent', minimumFractionDigits: 2, maximumFractionDigits: 2, signDisplay: 'exceptZero' });
-  const euroChange = new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'EUR', signDisplay: 'exceptZero', useGrouping: 'always' });
+  const euroChange = new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0, signDisplay: 'exceptZero', useGrouping: 'always' });
   const COLLATOR = new Intl.Collator('es', { sensitivity: 'base', numeric: true });
   const longDate = (iso) => new Date(`${iso}T12:00:00`).toLocaleDateString('es-ES', { day: 'numeric', month: 'short', year: 'numeric' });
+  const monthYear = (iso) => new Date(`${iso}T12:00:00`).toLocaleDateString('es-ES', { month: 'short', year: 'numeric' });
+  const shortDate = (iso) => new Date(`${iso}T12:00:00`).toLocaleDateString('es-ES', { day: 'numeric', month: 'short' });
   const today = () => new Date().toLocaleDateString('sv');
   const isDate = (text) => /^\d{4}-\d\d-\d\d$/.test(text) && !Number.isNaN(Date.parse(text));
+  const byDate = (a, b) => ((a.start || '9') < (b.start || '9') ? -1 : a.start === b.start ? 0 : 1);
   const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 
   let catalog = [];    // activos publicados con la app
@@ -40,15 +45,24 @@
 
   // ---------- Datos guardados en el móvil ----------
 
+  // Una compra: { start, units, price }; price null = valor publicado ese día.
+  // Sin participaciones sirve para seguir el activo desde una fecha.
+  function cleanBuys(h) {
+    // Antes había una sola compra, guardada en el propio activo
+    return (Array.isArray(h.buys) ? h.buys : [h]).filter((b) => b && typeof b === 'object').map((b) => ({
+      start: isDate(b.start) ? b.start : '',
+      units: Number.isFinite(b.units) && b.units >= 0 ? b.units : 0,
+      price: Number.isFinite(b.price) && b.price > 0 ? b.price : null,
+    })).filter((b) => b.start || b.units || b.price).sort(byDate);
+  }
+
   function clean(raw) {
     const holdings = {};
     for (const [isin, h] of Object.entries(raw?.holdings ?? {})) {
       if (!h || typeof h !== 'object') continue;
       holdings[isin] = {
-        units: Number.isFinite(h.units) && h.units >= 0 ? h.units : 0,
-        start: isDate(h.start) ? h.start : '',
-        price: Number.isFinite(h.price) && h.price > 0 ? h.price : null, // null = valor publicado ese día
-        type: TYPE_LABEL[h.type] ? h.type : '',                          // '' = el del catálogo
+        buys: cleanBuys(h),
+        type: TYPE_LABEL[h.type] ? h.type : '', // '' = el del catálogo
       };
     }
     const groups = (Array.isArray(raw?.groups) ? raw.groups : [])
@@ -233,34 +247,48 @@
     return low ? history[low - 1] : null;
   }
 
+  function measureBuy(history, buy) {
+    const last = history.at(-1) ?? null;
+    const published = buy.start ? valueAt(history, buy.start) : null;
+    const from = buy.price ? [buy.start, buy.price] : published;
+    const value = last ? buy.units * last[1] : 0;
+    const cost = last && from ? buy.units * from[1] : null;
+    return { buy, published, from, value, cost, gain: cost === null ? null : value - cost, ratio: last && from ? last[1] / from[1] - 1 : null };
+  }
+
+  // Suma de todas las compras. La rentabilidad solo cuenta las que tienen valor de compra
   function measure(asset, holding) {
     const history = historyOf(asset.isin);
-    const last = history.at(-1) ?? null;
-    const published = holding.start ? valueAt(history, holding.start) : null;
-    const from = holding.price ? [holding.start, holding.price] : published;
-    const ready = Boolean(last && from);
+    const buys = holding.buys.map((b) => measureBuy(history, b));
+    const known = buys.filter((b) => b.cost > 0);
+    const sum = (list, get) => list.reduce((total, b) => total + get(b), 0);
+    const cost = known.length ? sum(known, (b) => b.cost) : null;
+    const gain = known.length ? sum(known, (b) => b.gain) : null;
     return {
       asset,
       holding,
-      published,
+      buys,
       type: asset.kind === 'accion' ? 'variable' : holding.type || asset.type || 'variable',
-      last,
-      from,
-      ratio: ready ? last[1] / from[1] - 1 : null,
-      value: last ? holding.units * last[1] : 0,
-      cost: ready ? holding.units * from[1] : null,
+      last: history.at(-1) ?? null,
+      units: sum(buys, (b) => b.buy.units),
+      start: (buys.find((b) => b.buy.units && b.buy.start) ?? buys[0])?.buy.start ?? '',
+      average: known.length ? cost / sum(known, (b) => b.buy.units) : null,
+      value: sum(buys, (b) => b.value),
+      cost,
+      gain,
+      ratio: known.length ? gain / cost : buys[0]?.ratio ?? null,
+      partial: buys.some((b) => b.value > 0 && b.cost === null),
     };
   }
 
-  const holdingOf = (isin) => data.holdings[isin] ?? { units: 0, start: '', price: null, type: '' };
+  const holdingOf = (isin) => data.holdings[isin] ?? { buys: [], type: '' };
 
   function portfolio(isins) {
     const items = listed().filter((a) => !isins || isins.includes(a.isin)).map((a) => measure(a, holdingOf(a.isin)));
     const total = items.reduce((sum, i) => sum + i.value, 0);
-    // La variación solo cuenta lo que tiene valor inicial
     const known = items.filter((i) => i.cost > 0);
     const cost = known.reduce((sum, i) => sum + i.cost, 0);
-    const gain = known.reduce((sum, i) => sum + i.value - i.cost, 0);
+    const gain = known.reduce((sum, i) => sum + i.gain, 0);
     for (const item of items) item.weight = total ? item.value / total : 0;
     items.sort((a, b) => b.value - a.value || COLLATOR.compare(a.asset.name, b.asset.name));
     const split = TYPES.map(([type, label]) => {
@@ -270,7 +298,7 @@
     return {
       items, total, cost, gain, split,
       ratio: cost ? gain / cost : null,
-      partial: items.some((i) => i.value > 0 && !i.cost),
+      partial: items.some((i) => i.partial),
     };
   }
 
@@ -289,6 +317,10 @@
     return rows;
   }
 
+  function monthBefore(iso) {
+    const [year, month, day] = iso.split('-');
+    return month === '01' ? `${year - 1}-12-${day}` : `${year}-${String(month - 1).padStart(2, '0')}-${day}`;
+  }
   const yearsBefore = (iso, n) => `${Number(iso.slice(0, 4)) - n}${iso.slice(4)}`;
 
   // Rentabilidad media por año hasta el último valor; null si el activo es más joven
@@ -339,12 +371,11 @@
       top.append(edit);
     }
     const line = make('p', 'change');
-    if (p.ratio === null) line.append(make('span', '', 'Indica participaciones y fecha inicial en cada ficha'));
+    if (p.ratio === null) line.append(make('span', '', 'Añade tus compras en la ficha de cada activo'));
     else {
-      const starts = new Set(p.items.filter((i) => i.cost > 0).map((i) => i.holding.start));
       line.append(
         make('b', tone(p.gain), `${change.format(p.ratio)}  ${euroChange.format(p.gain)}`),
-        make('span', '', starts.size === 1 ? ` desde ${longDate([...starts][0])}` : ' desde cada inicio'),
+        make('span', '', ` · Compra ${euro.format(p.cost)}`),
       );
     }
     const bar = make('div', 'split');
@@ -365,24 +396,27 @@
     $('summary').replaceChildren(top, make('p', 'total', euro.format(p.total)), line, bar, legend);
   }
 
-  function buildRow(item) {
+  // Fila con el nombre y detalles a la izquierda, y el valor con su ganancia a la derecha
+  function makeRow(name, details, value, gain, ratio, open) {
     const row = make('button', 'row');
     row.type = 'button';
     const text = make('span', 'row-text');
-    text.append(
-      make('span', 'row-name', item.asset.name),
-      make('span', 'row-sub', item.value ? `${TYPE_LABEL[item.type]} · ${percent.format(item.weight)}` : `${TYPE_LABEL[item.type]} · Sin participaciones`),
-    );
+    text.append(make('span', 'row-name', name), ...details.map((d) => make('span', 'row-sub', d)));
     const side = make('span', 'row-side');
-    side.append(
-      make('span', 'row-value', item.last ? euro.format(item.value) : 'Sin datos'),
-      make('span', `row-change ${tone(item.ratio)}`, item.ratio === null ? '—' : change.format(item.ratio)),
-    );
+    side.append(make('span', 'row-value', value));
+    if (gain !== null) side.append(make('span', `row-change ${tone(gain)}`, euroChange.format(gain)));
+    if (ratio !== null) side.append(make('span', `row-change ${tone(ratio)}`, change.format(ratio)));
     row.append(text, side);
-    row.addEventListener('click', () => openFund(item.asset));
+    row.addEventListener('click', open);
     const li = make('li');
     li.append(row);
     return li;
+  }
+
+  function buildRow(item) {
+    const details = [item.cost !== null ? `Compra ${euro.format(item.cost)}` : item.units ? 'Falta el valor de compra' : item.start ? 'Sin participaciones' : 'Sin compras'];
+    if (item.start) details.push(`Desde ${monthYear(item.start)}`);
+    return makeRow(item.asset.name, details, item.last ? euro.format(item.value) : 'Sin datos', item.gain, item.ratio, () => openFund(item.asset));
   }
 
   const ageInDays = (iso) => (Date.parse(today()) - Date.parse(iso)) / 86400000;
@@ -413,7 +447,7 @@
     else if (refreshFailed) parts.push('No se han podido actualizar todos: se muestra el último valor conocido.');
     const bad = p.items.filter((i) => problemOf(i.asset.isin)).map((i) => i.asset.name);
     if (bad.length) parts.push(`Revisa: ${bad.join(', ')}.`);
-    if (p.partial) parts.push('La variación no incluye los activos sin valor inicial.');
+    if (p.partial) parts.push('La rentabilidad no incluye las compras a las que les falta el valor de compra.');
     $('note').textContent = parts.join(' ');
   }
 
@@ -429,14 +463,15 @@
 
   // ---------- Gráfico ----------
 
-  const RANGES = [['start', 'Inicio'], ['1', '1 año'], ['5', '5 años'], ['10', '10 años']];
+  const RANGES = [['start', 'Inicio'], ['month', '1 mes'], ['1', '1 año'], ['5', '5 años'], ['10', '10 años']];
 
   function seriesFor(range, start) {
     const history = historyOf(sheet.asset.isin);
     const last = history.at(-1);
     if (!last) return [];
     let from = start;
-    if (range !== 'start') from = yearsBefore(last[0], Number(range));
+    if (range === 'month') from = monthBefore(last[0]);
+    else if (range !== 'start') from = yearsBefore(last[0], Number(range));
     const first = from && valueAt(history, from);
     return first ? history.slice(history.indexOf(first)) : history;
   }
@@ -472,13 +507,16 @@
     };
 
     const root = svg('svg', { viewBox: `0 0 ${width} ${height}`, role: 'img', 'aria-label': `Evolución del ${longDate(first)} al ${longDate(last)}` });
+    const marks = new Set(); // sin decimales, dos marcas cercanas darían la misma cifra
     for (const value of high > low ? [high, (high + low) / 2, low] : [high]) {
+      if (marks.has(format(value))) continue;
+      marks.add(format(value));
       root.append(
         svg('line', { class: 'grid', x1: 0, x2: right, y1: y(value), y2: y(value) }),
         svg('text', { x: width, y: y(value) + 4, 'text-anchor': 'end' }, format(value)),
       );
     }
-    const month = (iso) => new Date(`${iso}T12:00:00`).toLocaleDateString('es-ES', { month: 'short', year: 'numeric' });
+    const label = span < 70 * 86400000 ? shortDate : monthYear;
     const cursor = svg('line', { class: 'cursor', y1: 0, y2: bottom, visibility: 'hidden' });
     const extra = single ? '' : ' serie';
     series.forEach((points, i) => {
@@ -488,8 +526,8 @@
     });
     const dots = series.map((_, i) => colour(svg('circle', { class: `dot${extra}`, r: 5 }), i));
     root.append(
-      svg('text', { x: 0, y: height - 4 }, month(first)),
-      svg('text', { x: right, y: height - 4, 'text-anchor': 'end' }, month(last)),
+      svg('text', { x: 0, y: height - 4 }, label(first)),
+      svg('text', { x: right, y: height - 4, 'text-anchor': 'end' }, label(last)),
       cursor, ...dots,
     );
     box.replaceChildren(root);
@@ -519,7 +557,7 @@
   }
 
   function renderChart() {
-    const points = seriesFor(sheet.range, sheet.holding.start);
+    const points = seriesFor(sheet.range, measure(sheet.asset, sheet.holding).start);
     segmented($('ranges'), RANGES, sheet.range, (range) => {
       sheet.range = range;
       renderChart();
@@ -563,33 +601,35 @@
     return box;
   }
 
+  const unitsName = (n) => (sheet.asset.kind === 'accion' ? (n === 1 ? 'acción' : 'acciones') : (n === 1 ? 'participación' : 'participaciones'));
+
   function renderFund() {
     const { asset } = sheet;
     const m = measure(asset, sheet.holding);
-    const gain = m.cost === null ? null : m.value - m.cost;
+    const watched = m.cost === null ? m.buys[0]?.from : null; // sin participaciones: se sigue desde una fecha
     $('fund-stats').replaceChildren(
-      stat(m.from ? longDate(m.from[0]) : 'Valor inicial', m.from ? `${price.format(m.from[1])} €` : '—'),
-      stat(m.last ? longDate(m.last[0]) : 'Valor actual', m.last ? `${price.format(m.last[1])} €` : '—'),
-      stat('Variación', m.ratio === null ? '—' : change.format(m.ratio), tone(m.ratio)),
-      stat('Inicial', m.cost === null ? '—' : euro.format(m.cost)),
-      stat('Actual', euro.format(m.value)),
-      stat('Diferencia', gain === null ? '—' : euroChange.format(gain), tone(gain)),
+      watched ? stat(longDate(watched[0]), `${price.format(watched[1])} €`) : stat('Compra media', m.average === null ? '—' : `${price.format(m.average)} €`),
+      stat(m.last ? `Valor ${shortDate(m.last[0])}` : 'Valor', m.last ? `${price.format(m.last[1])} €` : '—'),
+      stat('Rentabilidad', m.ratio === null ? '—' : change.format(m.ratio), tone(m.ratio)),
+      stat('Compra total', m.cost === null ? '—' : euro.format(m.cost)),
+      stat('Valor actual', euro.format(m.value)),
+      stat('Ganancia', m.gain === null ? '—' : euroChange.format(m.gain), tone(m.gain)),
     );
-    $('price').placeholder = m.published ? price.format(m.published[1]) : '—';
-    const { start } = sheet.holding;
-    let hint = 'Elige la fecha desde la que quieres analizar el activo.';
-    if (start && m.published) {
-      hint = m.published[0] === start
-        ? 'Déjalo vacío para usar el valor publicado ese día.'
-        : `Ese día no hay valor publicado: se usa el anterior, del ${longDate(m.published[0])}.`;
-    } else if (start) hint = 'No hay valores tan antiguos: escribe tú el valor inicial.';
-    $('price-hint').textContent = hint;
+    $('buys-title').textContent = m.units ? `Compras · ${amount.format(m.units)} ${unitsName(m.units)}` : 'Compras';
+    $('buys').hidden = !m.buys.length;
+    $('buys').replaceChildren(...m.buys.map((b, index) => {
+      const { units, start } = b.buy;
+      const details = units
+        ? [`${amount.format(units)} ${asset.kind === 'accion' ? 'acc.' : 'part.'}${b.from ? ` a ${price.format(b.from[1])} €` : ''}`, b.cost === null ? 'Falta el valor de compra' : `Compra ${euro.format(b.cost)}`]
+        : ['Sin participaciones'];
+      return makeRow(start ? longDate(start) : 'Sin fecha', details, euro.format(b.value), units ? b.gain : null, b.ratio, () => openBuy(index));
+    }));
+    $('buys-hint').textContent = m.buys.length ? 'Toca una compra para cambiarla o borrarla.' : 'Añade cada compra con su fecha y sus participaciones.';
     const unknown = asset.kind !== 'accion' && !asset.type && !sheet.holding.type;
     $('type-hint').hidden = !unknown;
     $('type-hint').textContent = `Elige el tipo.${asset.category ? ` Categoría del fondo: ${asset.category}.` : ''}`;
     segmented($('types'), TYPES, unknown ? '' : m.type, (type) => {
-      sheet.holding.type = type;
-      renderFund();
+      if (saveHolding({ ...sheet.holding, type })) renderFund();
     }, asset.kind === 'accion');
   }
 
@@ -635,23 +675,19 @@
 
   function openFund(asset) {
     const isNew = !isListed(asset.isin);
-    sheet = { asset, holding: { ...holdingOf(asset.isin) }, range: 'start', years: false };
-    sheet.initial = JSON.stringify(sheet.holding);
+    sheet = { asset, isNew, holding: holdingOf(asset.isin), range: 'start', years: false };
+    sheet.initial = sheet.holding;
     $('fund-title').textContent = asset.name;
     $('fund-meta').textContent = metaOf(asset);
     $('fund-bar').textContent = isNew ? 'Añadir a mi lista' : 'Ficha';
-    $('fund-save').textContent = isNew ? 'Añadir' : 'Guardar';
+    $('fund-save').textContent = isNew ? 'Añadir' : 'Listo';
+    $('fund-cancel').style.visibility = isNew ? '' : 'hidden'; // oculto, pero guarda el hueco del título
     $('fund-remove').hidden = isNew;
-    $('units-label').textContent = asset.kind === 'accion' ? 'Acciones' : 'Participaciones';
     $('fund-note').textContent = noteOf(asset);
     $('fund-note').hidden = !noteOf(asset);
     const problem = problemOf(asset.isin);
     $('fund-warning').hidden = !problem;
     $('fund-warning').textContent = problem;
-    $('units').value = showNumber(sheet.holding.units);
-    $('start').value = sheet.holding.start;
-    $('start').max = today();
-    $('price').value = showNumber(sheet.holding.price);
     $('annual').replaceChildren(...PERIODS.map((years) => {
       const ratio = annualized(asset.isin, years);
       return stat(`${years} años`, ratio === null ? '—' : change.format(ratio), tone(ratio));
@@ -664,26 +700,123 @@
     document.activeElement?.blur();
   }
 
-  const formChanged = () => JSON.stringify(sheet.holding) !== sheet.initial;
+  // Lo que ya está en la lista se guarda en el momento; lo nuevo, al pulsar «Añadir»
+  function saveHolding(holding) {
+    if (!sheet.isNew && !commit({ ...data, holdings: { ...data.holdings, [sheet.asset.isin]: holding } })) return false;
+    sheet.holding = holding;
+    return true;
+  }
 
   function cancelFund() {
-    if (formChanged() && !confirm('¿Descartar los cambios?')) return;
+    if (sheet.isNew && sheet.holding !== sheet.initial && !confirm('¿Descartar los cambios?')) return;
     $('fund-sheet').close();
   }
 
-  $('units').addEventListener('input', () => {
-    sheet.holding.units = parseNumber($('units').value) || 0;
-    renderFund();
+  // ---------- Compra ----------
+
+  let buyIndex = null; // compra que se está editando; null = nueva
+  let buyInitial = '';
+
+  const readBuy = () => ({
+    start: $('start').value,
+    units: parseNumber($('units').value) || 0,
+    price: parseNumber($('price').value) || null,
   });
-  $('price').addEventListener('input', () => {
-    sheet.holding.price = parseNumber($('price').value) || null;
-    renderFund();
-  });
-  $('start').addEventListener('change', () => {
-    sheet.holding.start = $('start').value;
+
+  function renderBuy() {
+    const b = measureBuy(historyOf(sheet.asset.isin), readBuy());
+    const { start } = b.buy;
+    $('price').placeholder = b.published ? price.format(b.published[1]) : '—';
+    let hint = 'El valor de compra se rellena solo al elegir la fecha.';
+    if (start && b.published) {
+      hint = b.published[0] === start
+        ? 'Déjalo vacío para usar el valor publicado ese día, o escribe el que pagaste.'
+        : `Ese día no hay valor publicado: se usa el anterior, del ${longDate(b.published[0])}. También puedes escribir el que pagaste.`;
+    } else if (start) hint = 'No hay valores tan antiguos: escribe tú el valor de compra.';
+    if (sheet.asset.currency && sheet.asset.currency !== 'EUR') hint += ' Siempre en euros.';
+    $('price-hint').textContent = hint;
+    $('buy-stats').replaceChildren(
+      stat('Compra', b.cost ? euro.format(b.cost) : '—'),
+      stat('Valor actual', euro.format(b.value)),
+      stat('Rentabilidad', b.ratio === null ? '—' : change.format(b.ratio), tone(b.ratio)),
+    );
+  }
+
+  function openBuy(index) {
+    buyIndex = index;
+    const buy = sheet.holding.buys[index] ?? { start: '', units: 0, price: null };
+    $('buy-title').textContent = index === null ? 'Nueva compra' : 'Compra';
+    $('units-label').textContent = sheet.asset.kind === 'accion' ? 'Acciones' : 'Participaciones';
+    $('buy-remove').hidden = index === null;
+    $('start').value = buy.start;
+    $('start').max = today();
+    $('units').value = showNumber(buy.units);
+    $('price').value = showNumber(buy.price);
+    buyInitial = JSON.stringify(readBuy());
+    renderBuy();
+    $('buy-sheet').showModal();
+    document.activeElement?.blur();
+  }
+
+  function saveBuys(buys) {
+    if (!saveHolding({ ...sheet.holding, buys: buys.sort(byDate) })) return;
+    $('buy-sheet').close();
     renderFund();
     renderChart();
+  }
+
+  function cancelBuy() {
+    if (JSON.stringify(readBuy()) !== buyInitial && !confirm('¿Descartar los cambios?')) return;
+    $('buy-sheet').close();
+  }
+
+  $('buy-add').addEventListener('click', () => openBuy(null));
+  $('buy-cancel').addEventListener('click', cancelBuy);
+  $('buy-sheet').addEventListener('cancel', (e) => {
+    e.preventDefault();
+    cancelBuy();
   });
+  for (const id of ['units', 'price']) {
+    $(id).addEventListener('input', renderBuy);
+    $(id).addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter') return;
+      e.preventDefault(); // Intro cierra el teclado, no guarda
+      $(id).blur();
+    });
+  }
+  $('start').addEventListener('change', renderBuy);
+  $('buy-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    for (const [id, label] of [['units', $('units-label').textContent.toLowerCase()], ['price', 'valor de compra']]) {
+      const text = $(id).value.trim();
+      if (text && Number.isNaN(parseNumber(text))) {
+        alert(`Revisa el campo «${label}»: no es un número válido.`);
+        return;
+      }
+    }
+    const buy = readBuy();
+    if (!buy.start) {
+      alert('Indica la fecha de compra.');
+      return;
+    }
+    if (buy.start > today()) {
+      alert('La fecha de compra no puede ser futura.');
+      return;
+    }
+    if (!measureBuy(historyOf(sheet.asset.isin), buy).from) {
+      alert('No hay valores tan antiguos: escribe el valor de compra.');
+      return;
+    }
+    const buys = [...sheet.holding.buys];
+    if (buyIndex === null) buys.push(buy);
+    else buys[buyIndex] = buy;
+    saveBuys(buys);
+  });
+  $('buy-remove').addEventListener('click', () => {
+    if (!confirm('¿Borrar esta compra?')) return;
+    saveBuys(sheet.holding.buys.filter((_, i) => i !== buyIndex));
+  });
+
   $('years-btn').addEventListener('click', () => {
     sheet.years = !sheet.years;
     renderYears();
@@ -696,43 +829,29 @@
   });
   $('fund-form').addEventListener('submit', (e) => {
     e.preventDefault();
-    for (const [id, label] of [['units', 'participaciones'], ['price', 'valor inicial']]) {
-      const text = $(id).value.trim();
-      if (text && Number.isNaN(parseNumber(text))) {
-        alert(`Revisa el campo «${label}»: no es un número válido.`);
-        return;
-      }
-    }
-    if (sheet.holding.start > today()) {
-      alert('La fecha inicial no puede ser futura.');
+    const { asset, holding, isNew } = sheet;
+    if (!isNew) {
+      $('fund-sheet').close();
       return;
     }
-    if (sheet.holding.price && !sheet.holding.start) {
-      alert('Indica también la fecha inicial.');
-      return;
-    }
-    const { asset, holding } = sheet;
     if (asset.kind !== 'accion' && !asset.type && !holding.type) {
       alert('Elige el tipo: renta variable, mixto, renta fija o monetario.');
       return;
     }
-    const isNew = !isListed(asset.isin);
     if (!commit({
       ...data,
       holdings: { ...data.holdings, [asset.isin]: holding },
       assets: withAsset(asset),
       aside: data.aside.filter((i) => i !== asset.isin),
     })) return;
-    if (isNew) {
-      saveCache();
-      current = '';
-      $('add-sheet').close();
-    }
+    saveCache();
+    current = '';
+    $('add-sheet').close();
     $('fund-sheet').close();
   });
   $('fund-remove').addEventListener('click', () => {
     const { isin, name } = sheet.asset;
-    if (!confirm(`¿Quitar ${name} de tu lista? Se borran sus participaciones y su fecha, y sale de tus carteras.`)) return;
+    if (!confirm(`¿Quitar ${name} de tu lista? Se borran sus compras, y sale de tus carteras.`)) return;
     const { [isin]: gone, ...holdings } = data.holdings;
     const groups = data.groups.map((g) => ({ ...g, isins: g.isins.filter((i) => i !== isin) })).filter((g) => g.isins.length);
     if (!commit(prune({ ...data, holdings, groups, aside: [...data.aside, isin] }))) return;
@@ -745,14 +864,6 @@
     if ($('compare-sheet').open) renderCompare();
     showNews();
   });
-  for (const id of ['units', 'price']) {
-    $(id).addEventListener('keydown', (e) => {
-      if (e.key !== 'Enter') return;
-      e.preventDefault(); // Intro cierra el teclado, no guarda
-      $(id).blur();
-    });
-  }
-
   // ---------- Buscar y añadir ----------
 
   const withAsset = (asset) => (catalog.some((a) => a.isin === asset.isin) ? data.assets : { ...data.assets, [asset.isin]: asset });
@@ -1136,23 +1247,32 @@
     const cell = (v, s) => ({ v, s });
     const all = [{ name: 'Total', p: portfolio() }, ...data.groups.map((g) => ({ name: g.name, p: portfolio(g.isins) }))];
 
-    const holdings = [head(['Cartera', 'Activo', 'ISIN o símbolo', 'Clase o mercado', 'Tipo', 'Participaciones', 'Fecha inicial', 'Fecha del valor inicial', 'Valor inicial', 'Fecha del valor actual', 'Valor actual', 'Variación %', 'Importe inicial', 'Importe actual', 'Diferencia', 'Peso'])];
+    const holdings = [head(['Cartera', 'Activo', 'ISIN o símbolo', 'Clase o mercado', 'Tipo', 'Participaciones', 'Primera compra', 'Valor medio de compra', 'Fecha del valor actual', 'Valor actual', 'Compra total', 'Importe actual', 'Ganancia', 'Rentabilidad', 'Peso'])];
     const split = [head(['Cartera', 'Tipo', 'Importe actual', 'Peso'])];
     for (const { name, p } of all) {
       for (const i of p.items) {
         holdings.push([
-          name, i.asset.name, i.asset.code || i.asset.isin, i.asset.class || i.asset.market || '', TYPE_LABEL[i.type], cell(i.holding.units, 'num'),
-          cell(i.holding.start || null, 'date'), cell(i.from?.[0], 'date'), cell(i.from?.[1], 'num'),
-          cell(i.last?.[0], 'date'), cell(i.last?.[1], 'num'), cell(i.ratio, 'pct'), cell(i.cost, 'euro'),
-          cell(i.value, 'euro'), cell(i.cost === null ? null : i.value - i.cost, 'euro'), cell(i.weight, 'pct'),
+          name, i.asset.name, i.asset.code || i.asset.isin, i.asset.class || i.asset.market || '', TYPE_LABEL[i.type], cell(i.units, 'num'),
+          cell(i.start || null, 'date'), cell(i.average, 'num'), cell(i.last?.[0], 'date'), cell(i.last?.[1], 'num'),
+          cell(i.cost, 'euro'), cell(i.value, 'euro'), cell(i.gain, 'euro'), cell(i.ratio, 'pct'), cell(i.weight, 'pct'),
         ]);
       }
       holdings.push([
-        cell(name, 'bold'), cell('TOTAL', 'bold'), null, null, null, null, null, null, null, null, null,
-        cell(p.ratio, 'boldPct'), cell(p.cost, 'boldEuro'), cell(p.total, 'boldEuro'), cell(p.gain, 'boldEuro'), cell(p.total ? 1 : 0, 'boldPct'),
+        cell(name, 'bold'), cell('TOTAL', 'bold'), null, null, null, null, null, null, null, null,
+        cell(p.cost, 'boldEuro'), cell(p.total, 'boldEuro'), cell(p.gain, 'boldEuro'), cell(p.ratio, 'boldPct'), cell(p.total ? 1 : 0, 'boldPct'),
       ], []);
       for (const s of p.split) split.push([name, s.label, cell(s.value, 'euro'), cell(s.weight, 'pct')]);
       split.push([]);
+    }
+
+    const buys = [head(['Activo', 'ISIN o símbolo', 'Fecha de compra', 'Participaciones', 'Valor de compra', 'Compra', 'Valor actual', 'Importe actual', 'Ganancia', 'Rentabilidad'])];
+    for (const i of all[0].p.items) {
+      for (const b of i.buys) {
+        buys.push([
+          i.asset.name, i.asset.code || i.asset.isin, cell(b.buy.start || null, 'date'), cell(b.buy.units, 'num'), cell(b.from?.[1], 'num'),
+          cell(b.cost, 'euro'), cell(i.last?.[1], 'num'), cell(b.value, 'euro'), cell(b.gain, 'euro'), cell(b.ratio, 'pct'),
+        ]);
+      }
     }
 
     const years = [head(['Activo', 'ISIN', 'Año', 'Valor al cierre', 'Rentabilidad'])];
@@ -1170,7 +1290,8 @@
       })]);
     }
     return [
-      { name: 'Carteras', rows: holdings, widths: [16, 30, 16, 20, 16, 15, 13, 21, 13, 21, 13, 12, 16, 16, 16, 10] },
+      { name: 'Carteras', rows: holdings, widths: [16, 30, 16, 20, 16, 15, 15, 21, 21, 13, 16, 16, 16, 13, 10] },
+      { name: 'Compras', rows: buys, widths: [30, 16, 16, 15, 16, 16, 13, 16, 16, 13] },
       { name: 'Reparto por tipo', rows: split, widths: [16, 18, 16, 10] },
       { name: 'Rentabilidad anualizada', rows: annual, widths: [30, 16, 13, 12, 12, 12] },
       { name: 'Histórico por años', rows: years, widths: [30, 16, 22, 16, 14] },
@@ -1183,12 +1304,12 @@
       alert('Todavía no se han cargado los valores.');
       return;
     }
-    shareFile(window.makeXlsx(excelSheets()), `inversiones-${today()}.xlsx`, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    shareFile(window.makeXlsx(excelSheets()), `cosecha-${today()}.xlsx`, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
   });
 
   $('export').addEventListener('click', () => {
     toggleMenu(false);
-    shareFile(JSON.stringify({ app: 'inversiones', version: 1, ...data }), `inversiones-copia-${today()}.json`, 'application/json');
+    shareFile(JSON.stringify({ app: 'inversiones', version: 2, ...data }), `cosecha-copia-${today()}.json`, 'application/json');
   });
 
   $('import').addEventListener('click', () => {
@@ -1205,10 +1326,10 @@
       raw = JSON.parse(await file.text());
     } catch { /* se avisa abajo */ }
     if (raw?.app !== 'inversiones') {
-      alert('Ese archivo no es una copia de Inversiones.');
+      alert('Ese archivo no es una copia de Cosecha.');
       return;
     }
-    if (!confirm('La copia sustituirá las participaciones, fechas y carteras actuales. ¿Continuar?')) return;
+    if (!confirm('La copia sustituirá las compras y carteras actuales. ¿Continuar?')) return;
     if (!commit(clean(raw))) return;
     rebuild();
     render();

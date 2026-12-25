@@ -7,9 +7,9 @@
   <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
-  <meta name="apple-mobile-web-app-title" content="Inversiones">
+  <meta name="apple-mobile-web-app-title" content="Cosecha">
   <meta name="format-detection" content="telephone=no">
-  <title>Inversiones</title>
+  <title>Cosecha</title>
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
   <link rel="manifest" href="manifest.webmanifest">
@@ -17,7 +17,7 @@
 </head>
 <body>
   <header class="topbar">
-    <h1>Inversiones</h1>
+    <h1>Cosecha</h1>
     <button type="button" class="round wide-round" id="compare-btn">Comparar</button>
     <button type="button" class="round primary" id="add-btn" aria-label="Añadir fondo o acción">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
@@ -68,13 +68,10 @@
         <h3>Rentabilidad anualizada</h3>
         <div class="card stats" id="annual"></div>
 
-        <h3>Tus datos</h3>
-        <div class="group">
-          <label class="field"><span id="units-label"></span><input id="units" type="text" inputmode="decimal" placeholder="0"></label>
-          <label class="field"><span>Fecha inicial</span><input id="start" type="date"></label>
-          <label class="field"><span>Valor inicial</span><input id="price" type="text" inputmode="decimal"></label>
-        </div>
-        <p class="hint" id="price-hint"></p>
+        <h3 id="buys-title"></h3>
+        <ul class="list buys" id="buys"></ul>
+        <button type="button" class="wide" id="buy-add">+ Añadir compra</button>
+        <p class="hint" id="buys-hint"></p>
 
         <h3>Tipo</h3>
         <div class="segmented" id="types" role="group" aria-label="Tipo de activo"></div>
@@ -83,6 +80,26 @@
         <button type="button" class="wide" id="years-btn" aria-expanded="false">Ver histórico por años</button>
         <div id="years" hidden></div>
         <button type="button" class="group danger" id="fund-remove">Quitar de mi lista</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="sheet" id="buy-sheet" aria-labelledby="buy-title">
+    <form id="buy-form" autocomplete="off" novalidate>
+      <div class="sheet-bar">
+        <button type="button" class="link" id="buy-cancel">Cancelar</button>
+        <h2 id="buy-title"></h2>
+        <button type="submit" class="link strong" id="buy-save">Guardar</button>
+      </div>
+      <div class="sheet-body">
+        <div class="group">
+          <label class="field"><span>Fecha</span><input id="start" type="date"></label>
+          <label class="field"><span id="units-label"></span><input id="units" type="text" inputmode="decimal" placeholder="0"></label>
+          <label class="field"><span>Valor de compra</span><input id="price" type="text" inputmode="decimal"></label>
+        </div>
+        <p class="hint" id="price-hint"></p>
+        <div class="card stats" id="buy-stats"></div>
+        <button type="button" class="group danger" id="buy-remove">Borrar compra</button>
       </div>
     </form>
   </dialog>

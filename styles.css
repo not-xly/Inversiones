@@ -721,6 +721,10 @@ li + li .row::before {
   font-size: 12px;
 }
 
+.buys { margin: 0; }
+#buy-add { margin-top: 10px; }
+#buy-stats { margin-top: 12px; }
+
 #fund-note { margin: 0 4px 12px; }
 
 .option small {
