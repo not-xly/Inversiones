@@ -16,13 +16,15 @@
   const { isIsin, fold } = window.Market;
 
   const $ = (id) => document.getElementById(id);
-  // En pantalla los importes van sin decimales; los cálculos y el Excel usan la cifra exacta
+  // En pantalla los importes totales van sin decimales y el valor de cada participación, con dos.
+  // Los cálculos y el Excel usan la cifra exacta
   const euro = new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0, useGrouping: 'always' });
-  const price = new Intl.NumberFormat('es-ES', { maximumFractionDigits: 0, useGrouping: 'always' });
+  const price = new Intl.NumberFormat('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2, useGrouping: 'always' });
   const amount = new Intl.NumberFormat('es-ES', { maximumFractionDigits: 6, useGrouping: 'always' });
   const percent = new Intl.NumberFormat('es-ES', { style: 'percent', minimumFractionDigits: 1, maximumFractionDigits: 1 });
   const change = new Intl.NumberFormat('es-ES', { style: 'percent', minimumFractionDigits: 2, maximumFractionDigits: 2, signDisplay: 'exceptZero' });
   const euroChange = new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0, signDisplay: 'exceptZero', useGrouping: 'always' });
+  const unitChange = new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'EUR', signDisplay: 'exceptZero', useGrouping: 'always' });
   const COLLATOR = new Intl.Collator('es', { sensitivity: 'base', numeric: true });
   const longDate = (iso) => new Date(`${iso}T12:00:00`).toLocaleDateString('es-ES', { day: 'numeric', month: 'short', year: 'numeric' });
   const monthYear = (iso) => new Date(`${iso}T12:00:00`).toLocaleDateString('es-ES', { month: 'short', year: 'numeric' });
@@ -32,13 +34,16 @@
   const byDate = (a, b) => ((a.start || '9') < (b.start || '9') ? -1 : a.start === b.start ? 0 : 1);
   const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 
+  const MAX_SLICES = 8; // porciones de la tarta, con «Otros»
+  const RESEARCH = '#investigacion'; // pestaña de los activos que solo se siguen
+
   let catalog = [];    // activos publicados con la app
   let published = null; // sus valores publicados: { checked, funds }
   let values = null;   // valores a la vista: publicados y descargados, { funds }
   let cache = loadCache(); // descargado en el móvil: { ISIN: { history, native, warnings, checked } }
   let draft = null;    // activo encontrado que aún no se ha guardado
   let loadError = false;
-  let current = '';    // cartera a la vista; '' = Total
+  let current = '';    // cartera a la vista; '' = Total, o RESEARCH
   let sheet = null;    // borrador de la ficha abierta
   let groupId = null;  // cartera que se está editando
   let data = load();
@@ -63,6 +68,7 @@
       holdings[isin] = {
         buys: cleanBuys(h),
         type: TYPE_LABEL[h.type] ? h.type : '', // '' = el del catálogo
+        ...(h.research === true && { research: true }), // en investigación: compra virtual, no cuenta en las carteras
       };
     }
     const groups = (Array.isArray(raw?.groups) ? raw.groups : [])
@@ -85,7 +91,8 @@
     }
     // aside: activos fuera de la lista (quitados, o solo en estudio en el comparador)
     const aside = [...new Set((Array.isArray(raw?.aside) ? raw.aside : []).filter((i) => typeof i === 'string'))];
-    return { holdings, groups, compare, assets, aside };
+    const since = isDate(raw?.since) ? raw.since : ''; // '' = 1 de enero del año en curso
+    return { holdings, groups, compare, assets, aside, since };
   }
 
   function example() {
@@ -166,6 +173,9 @@
   };
   const isListed = (isin) => !data.aside.includes(isin) && draft?.isin !== isin;
   const listed = () => known().filter((a) => isListed(a.isin));
+  const inResearch = (isin) => data.holdings[isin]?.research === true;
+  const owned = () => listed().filter((a) => !inResearch(a.isin));
+  const researched = () => listed().filter((a) => inResearch(a.isin));
 
   // Cierres de cada año según los valores diarios
   function closesOf(history) {
@@ -283,8 +293,34 @@
 
   const holdingOf = (isin) => data.holdings[isin] ?? { buys: [], type: '' };
 
-  function portfolio(isins) {
-    const items = listed().filter((a) => !isins || isins.includes(a.isin)).map((a) => measure(a, holdingOf(a.isin)));
+  // Variación desde una fecha: lo comprado antes parte de su valor ese día; lo comprado después, de su compra
+  function changeSince(items, since) {
+    let base = 0;
+    let gain = 0;
+    let later = false;
+    let partial = false;
+    for (const { asset, buys } of items) {
+      const then = valueAt(historyOf(asset.isin), since);
+      for (const { buy, value, cost } of buys) {
+        if (!value) continue;
+        const after = buy.start >= since;
+        const from = after ? cost : buy.start && then ? buy.units * then[1] : null;
+        if (from === null) {
+          partial = true;
+          continue;
+        }
+        later ||= after;
+        base += from;
+        gain += value - from;
+      }
+    }
+    return { gain, later, partial, ratio: base ? gain / base : null };
+  }
+
+  const sinceDate = () => data.since || `${today().slice(0, 4)}-01-01`;
+
+  function portfolio(isins, assets = owned()) {
+    const items = assets.filter((a) => !isins || isins.includes(a.isin)).map((a) => measure(a, holdingOf(a.isin)));
     const total = items.reduce((sum, i) => sum + i.value, 0);
     const known = items.filter((i) => i.cost > 0);
     const cost = known.reduce((sum, i) => sum + i.cost, 0);
@@ -357,13 +393,13 @@
     const add = make('button', 'tab new', '+ Cartera');
     add.type = 'button';
     add.addEventListener('click', () => openGroup(null));
-    $('tabs').replaceChildren(tab('', 'Total'), ...data.groups.map((g) => tab(g.id, g.name)), add);
+    $('tabs').replaceChildren(tab('', 'Total'), ...data.groups.map((g) => tab(g.id, g.name)), tab(RESEARCH, 'Investigación'), add);
     $('tabs').querySelector('.selected').scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
 
   function renderSummary(p, group) {
     const top = make('div', 'summary-top');
-    top.append(make('span', '', group ? 'Valor de la cartera' : 'Valor total'));
+    top.append(make('span', '', group ? 'Valor actual de la cartera' : 'Valor total actual'));
     if (group) {
       const edit = make('button', 'link', 'Editar');
       edit.type = 'button';
@@ -374,7 +410,8 @@
     if (p.ratio === null) line.append(make('span', '', 'Añade tus compras en la ficha de cada activo'));
     else {
       line.append(
-        make('b', tone(p.gain), `${change.format(p.ratio)}  ${euroChange.format(p.gain)}`),
+        make('b', tone(p.gain), change.format(p.ratio)),
+        make('span', `gain ${tone(p.gain)}`, euroChange.format(p.gain)),
         make('span', '', ` · Compra ${euro.format(p.cost)}`),
       );
     }
@@ -396,16 +433,113 @@
     $('summary').replaceChildren(top, make('p', 'total', euro.format(p.total)), line, bar, legend);
   }
 
+  function renderResearch(p) {
+    const count = p.items.length;
+    $('summary').replaceChildren(
+      make('p', 'research-title', 'Investigación'),
+      make('p', 'research-text', count
+        ? `${count} ${count === 1 ? 'activo' : 'activos'} en seguimiento, con una participación virtual de cada uno. No cuentan en tus carteras.`
+        : 'Aquí puedes seguir un fondo o una acción antes de decidir si lo compras. Pulsa + para añadirlo.'),
+    );
+  }
+
+  // Tarta con el peso de cada activo, de mayor a menor; los más pequeños se agrupan en «Otros»
+  function renderPie(items) {
+    const owned = items.filter((i) => i.value > 0);
+    $('pie').hidden = !owned.length;
+    if (!owned.length) return;
+    const shown = owned.length > MAX_SLICES ? owned.slice(0, MAX_SLICES - 1) : owned;
+    const slices = shown.map(({ asset, value, weight }, i) => ({
+      name: asset.name, value, weight, color: `color-mix(in oklab, var(--tint) ${Math.round(100 - (i * 78) / Math.max(shown.length - 1, 3))}%, var(--card))`,
+    }));
+    const rest = owned.slice(shown.length);
+    if (rest.length) {
+      const sum = (key) => rest.reduce((total, i) => total + i[key], 0);
+      slices.push({ name: `Otros (${rest.length})`, value: sum('value'), weight: sum('weight'), color: 'var(--rest)' });
+    }
+
+    const root = svg('svg', { viewBox: '0 0 120 120', role: 'img', 'aria-label': 'Peso de cada activo' });
+    const gap = slices.length > 1 ? 0.7 : 0;
+    let before = 0;
+    const arcs = slices.map((slice) => {
+      const size = slice.weight * 100;
+      const arc = svg('circle', {
+        cx: 60, cy: 60, r: 48, pathLength: 100, transform: 'rotate(-90 60 60)',
+        'stroke-dasharray': `${Math.max(size - gap, 0.3)} 100`, 'stroke-dashoffset': -before,
+      });
+      arc.style.stroke = slice.color;
+      before += size;
+      slice.end = before;
+      return arc;
+    });
+    const figure = svg('text', { class: 'pie-figure', x: 60, y: 63 });
+    const caption = svg('text', { class: 'pie-caption', x: 60, y: 78 });
+    root.append(...arcs, figure, caption);
+
+    let picked = -1;
+    const pick = (index) => {
+      picked = index === picked ? -1 : index;
+      const slice = slices[picked];
+      figure.textContent = slice ? percent.format(slice.weight) : owned.length;
+      caption.textContent = slice ? euro.format(slice.value) : owned.length === 1 ? 'activo' : 'activos';
+      [arcs, rows].forEach((list) => list.forEach((node, i) => node.classList.toggle('faded', picked >= 0 && i !== picked)));
+    };
+    const rows = slices.map(({ name, weight, color }, i) => {
+      const row = make('button', 'pie-row');
+      row.type = 'button';
+      const label = make('span', '', name);
+      label.style.setProperty('--dot', color);
+      row.append(label, make('b', '', percent.format(weight)));
+      row.addEventListener('click', () => pick(i));
+      return row;
+    });
+    root.addEventListener('click', (event) => {
+      const box = root.getBoundingClientRect();
+      const [x, y] = [event.clientX - box.left - box.width / 2, event.clientY - box.top - box.height / 2];
+      if (Math.hypot(x, y) < box.width * 0.28) return;
+      const turn = ((Math.atan2(x, -y) / (2 * Math.PI) + 1) % 1) * 100;
+      pick(Math.max(slices.findIndex((slice) => turn <= slice.end), 0));
+    });
+    const legend = make('div', 'pie-legend');
+    legend.append(...rows);
+    pick(-1);
+    $('pie').replaceChildren(root, legend);
+  }
+
+  // El campo de fecha no se vuelve a crear: en el iPhone se cerraría el calendario
+  function renderSince(p) {
+    $('since').hidden = p.ratio === null;
+    if (document.activeElement !== $('since-date')) $('since-date').value = sinceDate();
+    $('since-date').max = today();
+    const c = changeSince(p.items, sinceDate());
+    $('since-result').replaceChildren(...(c.ratio === null ? [make('span', '', '—')] : [
+      make('b', tone(c.gain), change.format(c.ratio)),
+      make('span', `gain ${tone(c.gain)}`, euroChange.format(c.gain)),
+    ]));
+    const notes = [];
+    if (c.later) notes.push('Lo comprado después de esa fecha cuenta desde su compra.');
+    if (c.partial) notes.push('No incluye compras sin valor conocido en esa fecha.');
+    $('since-note').textContent = notes.join(' ');
+    $('since-note').hidden = !notes.length;
+  }
+
+  $('since-date').addEventListener('change', () => {
+    const date = $('since-date').value;
+    if (date > today()) return;
+    if (commit({ ...data, since: date })) renderSince(portfolio(data.groups.find((g) => g.id === current)?.isins));
+  });
+  $('since-date').addEventListener('blur', () => { $('since-date').value = sinceDate(); });
+
   // Fila con el nombre y detalles a la izquierda, y el valor con su ganancia a la derecha
-  function makeRow(name, details, value, gain, ratio, open) {
+  function makeRow(name, details, value, gain, ratio, open, gainFormat = euroChange) {
     const row = make('button', 'row');
     row.type = 'button';
     const text = make('span', 'row-text');
     text.append(make('span', 'row-name', name), ...details.map((d) => make('span', 'row-sub', d)));
     const side = make('span', 'row-side');
     side.append(make('span', 'row-value', value));
-    if (gain !== null) side.append(make('span', `row-change ${tone(gain)}`, euroChange.format(gain)));
     if (ratio !== null) side.append(make('span', `row-change ${tone(ratio)}`, change.format(ratio)));
+    if (gain !== null) side.append(make('span', `row-gain ${tone(gain)}`, gainFormat.format(gain)));
     row.append(text, side);
     row.addEventListener('click', open);
     const li = make('li');
@@ -415,8 +549,17 @@
 
   function buildRow(item) {
     const details = [item.cost !== null ? `Compra ${euro.format(item.cost)}` : item.units ? 'Falta el valor de compra' : item.start ? 'Sin participaciones' : 'Sin compras'];
-    if (item.start) details.push(`Desde ${monthYear(item.start)}`);
+    const last = [];
+    if (item.start) last.push(`Desde ${monthYear(item.start)}`);
+    if (item.value) last.push(`${percent.format(item.weight)} ${current ? 'de cartera' : 'del total'}`);
+    if (last.length) details.push(last.join(' · '));
     return makeRow(item.asset.name, details, item.last ? euro.format(item.value) : 'Sin datos', item.gain, item.ratio, () => openFund(item.asset));
+  }
+
+  function buildResearchRow(item) {
+    const from = item.buys[0]?.from;
+    const details = from ? [`Desde ${longDate(item.start)}`, `Valor inicial ${price.format(from[1])} €`] : ['Sin valor inicial'];
+    return makeRow(item.asset.name, details, item.last ? `${price.format(item.last[1])} €` : 'Sin datos', item.gain, item.ratio, () => openFund(item.asset), unitChange);
   }
 
   const ageInDays = (iso) => (Date.parse(today()) - Date.parse(iso)) / 86400000;
@@ -453,11 +596,21 @@
 
   function render() {
     const group = data.groups.find((g) => g.id === current);
-    if (!group) current = '';
-    const p = portfolio(group?.isins);
+    const research = current === RESEARCH;
+    if (!group && !research) current = '';
+    const p = research ? portfolio(null, researched()) : portfolio(group?.isins);
+    if (research) p.items.sort((a, b) => COLLATOR.compare(a.asset.name, b.asset.name));
     renderTabs();
-    renderSummary(p, group);
-    $('list').replaceChildren(...p.items.map(buildRow));
+    if (research) {
+      renderResearch(p);
+      $('since').hidden = true;
+    } else {
+      renderSummary(p, group);
+      renderSince(p);
+    }
+    renderPie(research ? [] : p.items);
+    $('list').hidden = !p.items.length;
+    $('list').replaceChildren(...p.items.map(research ? buildResearchRow : buildRow));
     renderNote(p);
   }
 
@@ -607,24 +760,47 @@
     const { asset } = sheet;
     const m = measure(asset, sheet.holding);
     const watched = m.cost === null ? m.buys[0]?.from : null; // sin participaciones: se sigue desde una fecha
-    $('fund-stats').replaceChildren(
+    const research = sheet.holding.research === true;
+    if (research) {
+      $('fund-stats').replaceChildren(
+        stat(m.start ? `Desde ${longDate(m.start)}` : 'Inicio', watched || m.average === null ? '—' : `${price.format(m.average)} €`),
+        stat(m.last ? `Valor ${shortDate(m.last[0])}` : 'Valor', m.last ? `${price.format(m.last[1])} €` : '—'),
+        stat('Rentabilidad', m.ratio === null ? '—' : change.format(m.ratio), tone(m.ratio)),
+      );
+    } else $('fund-stats').replaceChildren(
       watched ? stat(longDate(watched[0]), `${price.format(watched[1])} €`) : stat('Compra media', m.average === null ? '—' : `${price.format(m.average)} €`),
       stat(m.last ? `Valor ${shortDate(m.last[0])}` : 'Valor', m.last ? `${price.format(m.last[1])} €` : '—'),
       stat('Rentabilidad', m.ratio === null ? '—' : change.format(m.ratio), tone(m.ratio)),
       stat('Compra total', m.cost === null ? '—' : euro.format(m.cost)),
       stat('Valor actual', euro.format(m.value)),
-      stat('Ganancia', m.gain === null ? '—' : euroChange.format(m.gain), tone(m.gain)),
+      stat('Ganancia', m.gain === null ? '—' : euroChange.format(m.gain), `soft ${tone(m.gain)}`),
     );
-    $('buys-title').textContent = m.units ? `Compras · ${amount.format(m.units)} ${unitsName(m.units)}` : 'Compras';
+    $('buys-title').textContent = research ? 'Seguimiento' : m.units ? `Compras · ${amount.format(m.units)} ${unitsName(m.units)}` : 'Compras';
     $('buys').hidden = !m.buys.length;
     $('buys').replaceChildren(...m.buys.map((b, index) => {
       const { units, start } = b.buy;
+      if (research) {
+        return makeRow(start ? longDate(start) : 'Sin fecha', ['Compra virtual de una ' + unitsName(1)], m.last ? `${price.format(b.value)} €` : 'Sin datos', b.gain, b.ratio, () => openBuy(index), unitChange);
+      }
       const details = units
         ? [`${amount.format(units)} ${asset.kind === 'accion' ? 'acc.' : 'part.'}${b.from ? ` a ${price.format(b.from[1])} €` : ''}`, b.cost === null ? 'Falta el valor de compra' : `Compra ${euro.format(b.cost)}`]
         : ['Sin participaciones'];
       return makeRow(start ? longDate(start) : 'Sin fecha', details, euro.format(b.value), units ? b.gain : null, b.ratio, () => openBuy(index));
     }));
-    $('buys-hint').textContent = m.buys.length ? 'Toca una compra para cambiarla o borrarla.' : 'Añade cada compra con su fecha y sus participaciones.';
+    $('buy-add').hidden = research;
+    $('fund-move').hidden = sheet.isNew || (!research && m.units > 0);
+    $('fund-move').textContent = research ? 'Pasar a mis carteras' : 'Pasar a Investigación';
+    $('dest').hidden = !sheet.isNew;
+    segmented($('dest'), [['', 'Mis carteras'], [RESEARCH, 'Investigación']], research ? RESEARCH : '', (id) => {
+      if ((id === RESEARCH) === research) return;
+      const { type, buys } = sheet.holding;
+      sheet.holding = id ? virtual({ type, buys: sheet.other ?? [] }) : { type, buys: sheet.other ?? [] };
+      sheet.other = buys; // por si se vuelve a la otra opción
+      sheet.range = id ? '1' : 'start';
+      renderFund();
+      renderChart();
+    });
+    $('buys-hint').textContent = research ? 'Se sigue como si hubieras comprado una ese día. Toca para cambiar la fecha.' : m.buys.length ? 'Toca una compra para cambiarla o borrarla.' : 'Añade cada compra con su fecha y sus participaciones.';
     const unknown = asset.kind !== 'accion' && !asset.type && !sheet.holding.type;
     $('type-hint').hidden = !unknown;
     $('type-hint').textContent = `Elige el tipo.${asset.category ? ` Categoría del fondo: ${asset.category}.` : ''}`;
@@ -632,6 +808,9 @@
       if (saveHolding({ ...sheet.holding, type })) renderFund();
     }, asset.kind === 'accion');
   }
+
+  // Compra virtual de una participación, desde hoy si no había otra fecha
+  const virtual = ({ type, buys }) => ({ type, research: true, buys: [{ start: buys[0]?.start || today(), units: 1, price: buys[0]?.price ?? null }] });
 
   function metaOf(asset) {
     if (asset.kind === 'accion') return `Acción · ${asset.code} · ${asset.market}`;
@@ -676,10 +855,12 @@
   function openFund(asset) {
     const isNew = !isListed(asset.isin);
     sheet = { asset, isNew, holding: holdingOf(asset.isin), range: 'start', years: false };
+    if (isNew) sheet.holding = current === RESEARCH ? virtual({ type: '', buys: [] }) : { type: '', buys: [] };
+    if (sheet.holding.research) sheet.range = '1'; // recién añadido, desde el inicio aún no hay gráfico
     sheet.initial = sheet.holding;
     $('fund-title').textContent = asset.name;
     $('fund-meta').textContent = metaOf(asset);
-    $('fund-bar').textContent = isNew ? 'Añadir a mi lista' : 'Ficha';
+    $('fund-bar').textContent = isNew ? 'Nuevo activo' : sheet.holding.research ? 'Investigación' : 'Ficha';
     $('fund-save').textContent = isNew ? 'Añadir' : 'Listo';
     $('fund-cancel').style.visibility = isNew ? '' : 'hidden'; // oculto, pero guarda el hueco del título
     $('fund-remove').hidden = isNew;
@@ -734,10 +915,12 @@
         : `Ese día no hay valor publicado: se usa el anterior, del ${longDate(b.published[0])}. También puedes escribir el que pagaste.`;
     } else if (start) hint = 'No hay valores tan antiguos: escribe tú el valor de compra.';
     if (sheet.asset.currency && sheet.asset.currency !== 'EUR') hint += ' Siempre en euros.';
+    if (sheet.holding.research) hint = hint.replace(', o escribe el que pagaste', '').replace(' También puedes escribir el que pagaste.', '');
     $('price-hint').textContent = hint;
+    const money = (n) => (sheet.holding.research ? `${price.format(n)} €` : euro.format(n));
     $('buy-stats').replaceChildren(
-      stat('Compra', b.cost ? euro.format(b.cost) : '—'),
-      stat('Valor actual', euro.format(b.value)),
+      stat('Compra', b.cost ? money(b.cost) : '—'),
+      stat('Valor actual', money(b.value)),
       stat('Rentabilidad', b.ratio === null ? '—' : change.format(b.ratio), tone(b.ratio)),
     );
   }
@@ -745,9 +928,11 @@
   function openBuy(index) {
     buyIndex = index;
     const buy = sheet.holding.buys[index] ?? { start: '', units: 0, price: null };
-    $('buy-title').textContent = index === null ? 'Nueva compra' : 'Compra';
+    const research = sheet.holding.research === true;
+    $('buy-title').textContent = research ? 'Compra virtual' : index === null ? 'Nueva compra' : 'Compra';
+    $('units-field').hidden = research;
     $('units-label').textContent = sheet.asset.kind === 'accion' ? 'Acciones' : 'Participaciones';
-    $('buy-remove').hidden = index === null;
+    $('buy-remove').hidden = research || index === null;
     $('start').value = buy.start;
     $('start').max = today();
     $('units').value = showNumber(buy.units);
@@ -845,16 +1030,35 @@
       aside: data.aside.filter((i) => i !== asset.isin),
     })) return;
     saveCache();
-    current = '';
+    current = holding.research ? RESEARCH : '';
     $('add-sheet').close();
     $('fund-sheet').close();
   });
+  const groupsWithout = (isin) => data.groups.map((g) => ({ ...g, isins: g.isins.filter((i) => i !== isin) })).filter((g) => g.isins.length);
+
+  $('fund-move').addEventListener('click', () => {
+    const { asset, holding } = sheet;
+    const leaving = holding.research === true;
+    if (!confirm(leaving
+      ? `¿Pasar ${asset.name} a tus carteras? La compra virtual se borra: añade después tu compra real.`
+      : `¿Pasar ${asset.name} a Investigación? Dejará de aparecer en tus carteras.`)) return;
+    const next = leaving ? { type: holding.type, buys: [] } : virtual(holding);
+    const groups = leaving ? data.groups : groupsWithout(asset.isin);
+    if (!commit({ ...data, groups, holdings: { ...data.holdings, [asset.isin]: next } })) return;
+    current = leaving ? '' : RESEARCH;
+    sheet.holding = next;
+    sheet.range = leaving ? 'start' : '1';
+    $('fund-bar').textContent = leaving ? 'Ficha' : 'Investigación';
+    renderFund();
+    renderChart();
+  });
   $('fund-remove').addEventListener('click', () => {
     const { isin, name } = sheet.asset;
-    if (!confirm(`¿Quitar ${name} de tu lista? Se borran sus compras, y sale de tus carteras.`)) return;
+    if (!confirm(sheet.holding.research
+      ? `¿Quitar ${name} de Investigación?`
+      : `¿Quitar ${name} de tu lista? Se borran sus compras, y sale de tus carteras.`)) return;
     const { [isin]: gone, ...holdings } = data.holdings;
-    const groups = data.groups.map((g) => ({ ...g, isins: g.isins.filter((i) => i !== isin) })).filter((g) => g.isins.length);
-    if (!commit(prune({ ...data, holdings, groups, aside: [...data.aside, isin] }))) return;
+    if (!commit(prune({ ...data, holdings, groups: groupsWithout(isin), aside: [...data.aside, isin] }))) return;
     saveCache();
     $('fund-sheet').close();
   });
@@ -971,7 +1175,7 @@
     $('add-text').blur();
     lookup($('add-text').value.trim(), $('add-options'), $('add-hint'), (asset) => {
       if (known().some((a) => a.isin === asset.isin) && isListed(asset.isin)) {
-        $('add-hint').textContent = `${asset.name} ya está en tu lista.`;
+        $('add-hint').textContent = `${asset.name} ya está en ${inResearch(asset.isin) ? 'Investigación' : 'tu lista'}.`;
         return;
       }
       $('add-hint').textContent = 'Comprueba el nombre y la clase antes de elegir.';
@@ -995,7 +1199,7 @@
     $('group-name').value = group?.name ?? '';
     $('group-name').placeholder = `Cartera ${data.groups.length + 1}`;
     $('group-delete').hidden = !group;
-    const sorted = listed().sort((a, b) => COLLATOR.compare(a.name, b.name));
+    const sorted = owned().sort((a, b) => COLLATOR.compare(a.name, b.name));
     $('group-funds').replaceChildren(...sorted.map((asset) => {
       const label = make('label', 'field pick');
       const text = make('span', '', asset.name);
@@ -1094,7 +1298,7 @@
       const open = make('button', 'pick-open');
       open.type = 'button';
       open.append(make('span', 'pick-name', asset.name));
-      if (!isListed(asset.isin)) open.append(make('small', '', 'En estudio · Tocar para añadir a mi lista'));
+      if (!isListed(asset.isin)) open.append(make('small', '', 'Tocar para añadir a mis listas'));
       open.addEventListener('click', () => openFund(asset));
       row.append(key(i), open, remove);
       return row;
@@ -1275,6 +1479,14 @@
       }
     }
 
+    const research = [head(['Activo', 'ISIN o símbolo', 'Desde', 'Valor inicial', 'Fecha del valor actual', 'Valor actual', 'Variación', 'Rentabilidad'])];
+    for (const i of portfolio(null, researched()).items) {
+      research.push([
+        i.asset.name, i.asset.code || i.asset.isin, cell(i.start || null, 'date'), cell(i.average, 'num'),
+        cell(i.last?.[0], 'date'), cell(i.last?.[1], 'num'), cell(i.gain, 'euro'), cell(i.ratio, 'pct'),
+      ]);
+    }
+
     const years = [head(['Activo', 'ISIN', 'Año', 'Valor al cierre', 'Rentabilidad'])];
     for (const asset of listed()) {
       for (const y of yearly(asset.isin)) {
@@ -1292,6 +1504,7 @@
     return [
       { name: 'Carteras', rows: holdings, widths: [16, 30, 16, 20, 16, 15, 15, 21, 21, 13, 16, 16, 16, 13, 10] },
       { name: 'Compras', rows: buys, widths: [30, 16, 16, 15, 16, 16, 13, 16, 16, 13] },
+      { name: 'Investigación', rows: research, widths: [30, 16, 13, 14, 21, 13, 13, 13] },
       { name: 'Reparto por tipo', rows: split, widths: [16, 18, 16, 10] },
       { name: 'Rentabilidad anualizada', rows: annual, widths: [30, 16, 13, 12, 12, 12] },
       { name: 'Histórico por años', rows: years, widths: [30, 16, 22, 16, 14] },

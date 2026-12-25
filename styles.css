@@ -240,8 +240,15 @@ textarea {
   font-size: 15px;
 }
 
-.change b { font-weight: 600; }
+.change b {
+  margin-right: 7px;
+  font-size: 17px;
+  font-weight: 700;
+}
+
 .change span { color: var(--secondary); }
+.change .up { color: var(--tint); }
+.change .down { color: var(--red); }
 .up { color: var(--tint); }
 .down { color: var(--red); }
 
@@ -280,6 +287,133 @@ textarea {
   margin: 1px 0 0 13px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
+}
+
+.since {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 8px;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 0.5px solid var(--separator);
+}
+
+.since label {
+  color: var(--secondary);
+  font-size: 14px;
+  white-space: nowrap;
+}
+
+.since input {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 32px;
+  margin-left: 4px;
+  padding: 0 9px;
+  border-radius: 8px;
+  background: var(--fill);
+  color: var(--tint);
+  font-size: 16px;
+  vertical-align: middle;
+}
+
+.since .change { margin: 0; font-variant-numeric: tabular-nums; }
+.since .change b { font-size: 16px; }
+.since .change span { font-size: 14px; }
+
+.since-note {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--secondary);
+  font-size: 12px;
+}
+
+.pie {
+  --rest: color-mix(in oklab, var(--secondary) 45%, var(--card));
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-top: 12px;
+  padding: 14px 16px;
+}
+
+.pie svg {
+  flex: none;
+  width: 124px;
+  height: 124px;
+}
+
+.pie circle {
+  fill: none;
+  stroke-width: 20;
+}
+
+.pie text { text-anchor: middle; }
+
+.pie-figure {
+  fill: var(--text);
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.pie-caption {
+  fill: var(--secondary);
+  font-size: 11px;
+}
+
+.pie-legend {
+  flex: 1;
+  min-width: 0;
+}
+
+.pie-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 3px 0;
+  font-size: 13px;
+  text-align: left;
+}
+
+.pie-row span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pie-row span::before {
+  content: "";
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: var(--dot);
+}
+
+.pie-row b {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.faded { opacity: 0.3; }
+
+.research-title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 700;
+}
+
+.research-text {
+  margin: 3px 0 0;
+  color: var(--secondary);
+  font-size: 14px;
+  line-height: 1.35;
 }
 
 .list {
@@ -347,9 +481,11 @@ li + li .row::before {
 .row-value { font-size: 16px; }
 
 .row-change {
-  font-size: 14px;
-  font-weight: 600;
+  font-size: 15px;
+  font-weight: 700;
 }
+
+.row-gain { font-size: 13px; }
 
 .note {
   margin: 9px 16px 0;
@@ -474,6 +610,10 @@ li + li .row::before {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+
+.stats b.soft { font-weight: 400; }
+
+#dest { margin: 0 0 12px; }
 
 .chart-card {
   margin-top: 12px;
