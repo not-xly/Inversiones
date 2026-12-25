@@ -177,11 +177,7 @@ textarea {
   flex: none;
   gap: 8px;
   padding: 2px 16px 12px;
-  overflow-x: auto;
-  scrollbar-width: none;
 }
-
-.tabs::-webkit-scrollbar { display: none; }
 
 .tab {
   flex: none;
@@ -194,12 +190,36 @@ textarea {
 }
 
 .tab.selected {
-  background: var(--tint);
+  background-color: var(--tint);
   color: var(--on-tint);
   font-weight: 600;
 }
 
 .tab.new { color: var(--tint); }
+
+select.tab {
+  -webkit-appearance: none;
+  appearance: none;
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  padding-right: 32px;
+  overflow: hidden;
+  border: 0;
+  background-image:
+    linear-gradient(45deg, transparent 50%, currentColor 50%),
+    linear-gradient(135deg, currentColor 50%, transparent 50%);
+  background-position: right 19px center, right 14px center;
+  background-repeat: no-repeat;
+  background-size: 5px 5px;
+  color: var(--text);
+  font-family: inherit;
+  font-size: 16px; /* con menos, el iPhone amplía la pantalla al tocarlo */
+  text-overflow: ellipsis;
+}
+
+select.tab.selected { color: var(--on-tint); }
+select.tab option { background: var(--card); color: var(--text); }
 
 /* ---------- Pantalla principal ---------- */
 

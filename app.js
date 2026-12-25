@@ -378,24 +378,35 @@
 
   const tone = (n) => (n > 0 ? 'up' : n < 0 ? 'down' : '');
 
-  function renderTabs() {
-    const tab = (id, name) => {
-      const button = make('button', id === current ? 'tab selected' : 'tab', name);
-      button.type = 'button';
-      button.setAttribute('aria-pressed', String(id === current));
-      button.addEventListener('click', () => {
-        current = id;
-        render();
-        document.querySelector('.main').scrollTop = 0;
-      });
-      return button;
-    };
-    const add = make('button', 'tab new', '+ Cartera');
-    add.type = 'button';
-    add.addEventListener('click', () => openGroup(null));
-    $('tabs').replaceChildren(tab('', 'Total'), ...data.groups.map((g) => tab(g.id, g.name)), tab(RESEARCH, 'Investigación'), add);
-    $('tabs').querySelector('.selected').scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  function show(id) {
+    current = id;
+    render();
+    document.querySelector('.main').scrollTop = 0;
   }
+
+  // Total, un desplegable para elegir cartera y el botón de añadir otra
+  let tabNames = '';
+  function renderTabs() {
+    const options = [...data.groups.map((g) => [g.id, g.name]), [RESEARCH, 'Investigación']];
+    // Solo se rehace si cambia algo: en el iPhone se cerraría la lista abierta
+    if (tabNames !== JSON.stringify(options)) {
+      tabNames = JSON.stringify(options);
+      const hint = new Option('Carteras', '');
+      hint.disabled = hint.hidden = true;
+      $('tab-group').replaceChildren(hint, ...options.map(([id, name]) => new Option(name, id)));
+    }
+    $('tab-group').value = current;
+    $('tab-group').classList.toggle('selected', Boolean(current));
+    $('tab-total').classList.toggle('selected', !current);
+    $('tab-total').setAttribute('aria-pressed', String(!current));
+  }
+
+  $('tab-total').addEventListener('click', () => show(''));
+  $('tab-group').addEventListener('change', () => {
+    $('tab-group').blur();
+    show($('tab-group').value);
+  });
+  $('tab-new').addEventListener('click', () => openGroup(null));
 
   function renderSummary(p, group) {
     const top = make('div', 'summary-top');
