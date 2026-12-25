@@ -7,6 +7,7 @@ const APP_SHELL = [
   './',
   './index.html',
   './styles.css',
+  './market.js',
   './app.js',
   './xlsx.js',
   './data/catalog.json',

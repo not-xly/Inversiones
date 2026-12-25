@@ -1,8 +1,8 @@
 [
-  { "isin": "LU0996182563", "name": "Amundi Index MSCI World", "class": "AE, acumulación", "manager": "Amundi", "kind": "fondo", "type": "variable", "match": "AMUNDI INDEX MSCI WORLD AE" },
-  { "isin": "ES0110407097", "name": "Baelo Patrimonio", "class": "Única", "manager": "Andbank", "kind": "fondo", "type": "mixto", "match": "BAELO PATRIMONIO" },
-  { "isin": "LU1966822956", "name": "Cartesio Funds Income", "class": "R, acumulación", "manager": "Waystone", "kind": "fondo", "type": "mixto", "match": "CARTESIO FUNDS INCOME R" },
-  { "isin": "LU1213836080", "name": "Fidelity Global Technology", "class": "A, acumulación, EUR", "manager": "Fidelity", "kind": "fondo", "type": "variable", "match": "TECHNOLOGY" },
-  { "isin": "ES0173311103", "name": "Numantia Patrimonio Global", "class": "Única", "manager": "Renta 4", "kind": "fondo", "type": "mixto", "match": "NUMANTIA PATRIMONIO GLOBAL" },
-  { "isin": "ES0182769002", "name": "Valentum FI", "class": "E", "manager": "Valentum", "kind": "fondo", "type": "variable", "match": "VALENTUM, FI E" }
+  { "isin": "LU0996182563", "xid": "73676122", "name": "Amundi Index MSCI World", "class": "AE, acumulación", "manager": "Amundi", "kind": "fondo", "type": "variable", "match": "AMUNDI INDEX MSCI WORLD AE" },
+  { "isin": "ES0110407097", "xid": "115088735", "name": "Baelo Patrimonio", "class": "Única", "manager": "Andbank", "kind": "fondo", "type": "mixto", "match": "BAELO PATRIMONIO" },
+  { "isin": "LU1966822956", "xid": "574605011", "name": "Cartesio Funds Income", "class": "R, acumulación", "manager": "Waystone", "kind": "fondo", "type": "mixto", "match": "CARTESIO FUNDS INCOME R" },
+  { "isin": "LU1213836080", "xid": "724952042", "name": "Fidelity Global Technology", "class": "A, acumulación, EUR", "manager": "Fidelity", "kind": "fondo", "type": "variable", "match": "TECHNOLOGY" },
+  { "isin": "ES0173311103", "xid": "96297383", "name": "Numantia Patrimonio Global", "class": "Única", "manager": "Renta 4", "kind": "fondo", "type": "mixto", "match": "NUMANTIA PATRIMONIO GLOBAL" },
+  { "isin": "ES0182769002", "xid": "72626092", "name": "Valentum FI", "class": "E", "manager": "Valentum", "kind": "fondo", "type": "variable", "match": "VALENTUM, FI E" }
 ]

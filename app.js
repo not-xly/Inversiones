@@ -9,6 +9,11 @@
   const STALE_DAYS = 8;
   const PERIODS = [3, 5, 10]; // años de las rentabilidades anualizadas
   const MAX_COMPARED = 4;
+  const MAX_RESEARCH = 10;       // activos en estudio que se recuerdan sin estar en la lista ni comparándose
+  const REFRESH_MINUTES = 15;
+  const CACHE_KEY = 'inversiones-valores-v1'; // valores descargados; se pueden volver a bajar
+  const KINDS = { fondo: 'Fondo', accion: 'Acción', etf: 'ETF' };
+  const { isIsin, fold } = window.Market;
 
   const $ = (id) => document.getElementById(id);
   const euro = new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'EUR', useGrouping: 'always' });
@@ -23,7 +28,10 @@
   const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 
   let catalog = [];    // activos publicados con la app
-  let values = null;   // valores publicados: { checked, funds }
+  let published = null; // sus valores publicados: { checked, funds }
+  let values = null;   // valores a la vista: publicados y descargados, { funds }
+  let cache = loadCache(); // descargado en el móvil: { ISIN: { history, native, warnings, checked } }
+  let draft = null;    // activo encontrado que aún no se ha guardado
   let loadError = false;
   let current = '';    // cartera a la vista; '' = Total
   let sheet = null;    // borrador de la ficha abierta
@@ -51,7 +59,19 @@
         isins: [...new Set((Array.isArray(g.isins) ? g.isins : []).filter((i) => typeof i === 'string'))],
       }));
     const compare = [...new Set((Array.isArray(raw?.compare) ? raw.compare : []).filter((i) => typeof i === 'string'))].slice(0, MAX_COMPARED);
-    return { holdings, groups, compare };
+    const text = (v) => (typeof v === 'string' ? v : '');
+    const assets = {};
+    for (const [isin, a] of Object.entries(raw?.assets ?? {})) {
+      if (!a || !KINDS[a.kind] || !text(a.name) || !/^\d+$/.test(a.xid) || !/^[A-Z]{3}$/.test(a.currency)) continue;
+      assets[isin] = {
+        isin, kind: a.kind, name: a.name, xid: a.xid, currency: a.currency,
+        code: text(a.code), symbol: text(a.symbol), market: text(a.market), category: text(a.category),
+        type: TYPE_LABEL[a.type] ? a.type : '', pays: a.pays === true,
+      };
+    }
+    // aside: activos fuera de la lista (quitados, o solo en estudio en el comparador)
+    const aside = [...new Set((Array.isArray(raw?.aside) ? raw.aside : []).filter((i) => typeof i === 'string'))];
+    return { holdings, groups, compare, assets, aside };
   }
 
   function example() {
@@ -86,6 +106,117 @@
     return true;
   }
 
+  // ---------- Activos y valores ----------
+
+  // Los valores se guardan compactos: días desde el anterior y valor
+  function loadCache() {
+    const result = {};
+    try {
+      for (const [isin, c] of Object.entries(JSON.parse(localStorage.getItem(CACHE_KEY)) ?? {})) {
+        let day = 0;
+        const history = c.days.map((step, i) => {
+          day += step;
+          return [new Date(day * 86400000).toISOString().slice(0, 10), c.values[i]];
+        });
+        result[isin] = { history, native: c.native ?? null, warnings: c.warnings ?? [], checked: c.checked ?? 0 };
+      }
+      return result;
+    } catch {
+      return {};
+    }
+  }
+
+  function saveCache() {
+    const keep = {};
+    for (const { isin } of [...catalog, ...Object.values(data.assets)]) {
+      const c = cache[isin];
+      if (!c) continue;
+      let before = 0;
+      const days = c.history.map(([date]) => {
+        const day = Date.parse(date) / 86400000;
+        const step = day - before;
+        before = day;
+        return step;
+      });
+      keep[isin] = { days, values: c.history.map((p) => p[1]), native: c.native, warnings: c.warnings, checked: c.checked };
+    }
+    try {
+      localStorage.setItem(CACHE_KEY, JSON.stringify(keep));
+    } catch { /* sin sitio: se volverán a bajar la próxima vez */ }
+  }
+
+  const known = () => {
+    const isins = new Set(catalog.map((a) => a.isin));
+    const own = Object.values(data.assets).filter((a) => !isins.has(a.isin));
+    return [...catalog, ...own, ...(draft && !isins.has(draft.isin) && !data.assets[draft.isin] ? [draft] : [])];
+  };
+  const isListed = (isin) => !data.aside.includes(isin) && draft?.isin !== isin;
+  const listed = () => known().filter((a) => isListed(a.isin));
+
+  // Cierres de cada año según los valores diarios
+  function closesOf(history) {
+    const closes = {};
+    for (const [date, value] of history) {
+      if (date.slice(5, 10) >= '12-20') closes[date.slice(0, 4)] = value;
+    }
+    delete closes[today().slice(0, 4)];
+    return closes;
+  }
+
+  function rebuild() {
+    if (!published && !Object.keys(cache).length) return;
+    const funds = {};
+    for (const { isin } of known()) {
+      const base = published?.funds?.[isin];
+      const extra = cache[isin];
+      if (!base && !extra) continue;
+      const last = base?.history?.at(-1)?.[0] ?? '';
+      const history = [...(base?.history ?? []), ...(extra?.history ?? []).filter(([date]) => date > last)];
+      funds[isin] = { history, closes: { ...closesOf(history), ...base?.closes }, warnings: extra?.warnings ?? base?.warnings ?? [], native: extra?.native ?? null };
+    }
+    values = { funds };
+  }
+
+  async function updateAsset(asset) {
+    const isin = asset.isin;
+    const { history, native, warnings } = await window.Market.update({ currency: 'EUR', ...asset }, historyOf(isin));
+    const last = published?.funds?.[isin]?.history?.at(-1)?.[0] ?? '';
+    cache[isin] = { history: history.filter(([date]) => date > last), native: native ?? cache[isin]?.native ?? null, warnings, checked: Date.now() };
+    rebuild();
+  }
+
+  let refreshing = false;
+  let refreshFailed = false;
+
+  // Al abrir la app: trae los últimos valores de la lista y de lo que se está comparando
+  async function refresh() {
+    if (refreshing) return;
+    const due = known().filter((a) => (isListed(a.isin) || data.compare.includes(a.isin))
+      && Date.now() - (cache[a.isin]?.checked ?? 0) > REFRESH_MINUTES * 60000);
+    if (!due.length) return;
+    refreshing = true;
+    refreshFailed = false;
+    showNews();
+    const work = async () => {
+      for (let asset = due.shift(); asset; asset = due.shift()) {
+        try {
+          await updateAsset(asset);
+        } catch {
+          refreshFailed = true; // siguen a la vista los valores anteriores, con su fecha
+        }
+      }
+    };
+    await Promise.all([work(), work(), work(), work()]);
+    saveCache();
+    refreshing = false;
+    showNews();
+  }
+
+  // Con una hoja abierta no se toca nada: se actualiza al cerrarla
+  function showNews() {
+    if (!document.querySelector('dialog[open]')) render();
+  }
+
   // ---------- Cálculos ----------
 
   const historyOf = (isin) => values?.funds?.[isin]?.history ?? [];
@@ -112,7 +243,7 @@
       asset,
       holding,
       published,
-      type: asset.kind === 'accion' ? 'variable' : holding.type || asset.type,
+      type: asset.kind === 'accion' ? 'variable' : holding.type || asset.type || 'variable',
       last,
       from,
       ratio: ready ? last[1] / from[1] - 1 : null,
@@ -124,7 +255,7 @@
   const holdingOf = (isin) => data.holdings[isin] ?? { units: 0, start: '', price: null, type: '' };
 
   function portfolio(isins) {
-    const items = catalog.filter((a) => !isins || isins.includes(a.isin)).map((a) => measure(a, holdingOf(a.isin)));
+    const items = listed().filter((a) => !isins || isins.includes(a.isin)).map((a) => measure(a, holdingOf(a.isin)));
     const total = items.reduce((sum, i) => sum + i.value, 0);
     // La variación solo cuenta lo que tiene valor inicial
     const known = items.filter((i) => i.cost > 0);
@@ -278,6 +409,8 @@
         ? `Valores del ${longDate(dates[0])}.`
         : `Valores publicados entre el ${longDate(dates[0])} y el ${longDate(dates.at(-1))}.`);
     }
+    if (refreshing) parts.push('Actualizando…');
+    else if (refreshFailed) parts.push('No se han podido actualizar todos: se muestra el último valor conocido.');
     const bad = p.items.filter((i) => problemOf(i.asset.isin)).map((i) => i.asset.name);
     if (bad.length) parts.push(`Revisa: ${bad.join(', ')}.`);
     if (p.partial) parts.push('La variación no incluye los activos sin valor inicial.');
@@ -431,7 +564,8 @@
   }
 
   function renderFund() {
-    const m = measure(sheet.asset, sheet.holding);
+    const { asset } = sheet;
+    const m = measure(asset, sheet.holding);
     const gain = m.cost === null ? null : m.value - m.cost;
     $('fund-stats').replaceChildren(
       stat(m.from ? longDate(m.from[0]) : 'Valor inicial', m.from ? `${price.format(m.from[1])} €` : '—'),
@@ -450,10 +584,30 @@
         : `Ese día no hay valor publicado: se usa el anterior, del ${longDate(m.published[0])}.`;
     } else if (start) hint = 'No hay valores tan antiguos: escribe tú el valor inicial.';
     $('price-hint').textContent = hint;
-    segmented($('types'), TYPES, m.type, (type) => {
+    const unknown = asset.kind !== 'accion' && !asset.type && !sheet.holding.type;
+    $('type-hint').hidden = !unknown;
+    $('type-hint').textContent = `Elige el tipo.${asset.category ? ` Categoría del fondo: ${asset.category}.` : ''}`;
+    segmented($('types'), TYPES, unknown ? '' : m.type, (type) => {
       sheet.holding.type = type;
       renderFund();
-    }, sheet.asset.kind === 'accion');
+    }, asset.kind === 'accion');
+  }
+
+  function metaOf(asset) {
+    if (asset.kind === 'accion') return `Acción · ${asset.code} · ${asset.market}`;
+    if (asset.kind === 'etf') return `ETF · ${asset.code} · ${asset.market}`;
+    return [asset.code || asset.isin, asset.class && `Clase ${asset.class}`, asset.manager].filter(Boolean).join(' · ');
+  }
+
+  function noteOf(asset) {
+    const parts = [];
+    if (asset.currency && asset.currency !== 'EUR') {
+      const native = values?.funds?.[asset.isin]?.native;
+      const unit = asset.currency === 'GBX' ? 'peniques' : asset.currency;
+      parts.push(`Cotiza en ${unit}${native ? ` (${price.format(native[1])} el ${longDate(native[0])})` : ''}. Aquí todo está en euros, con el cambio oficial de cada día.`);
+    }
+    if (asset.pays) parts.push('Los dividendos que reparte no están incluidos en la rentabilidad.');
+    return parts.join(' ');
   }
 
   function renderYears() {
@@ -480,10 +634,17 @@
   }
 
   function openFund(asset) {
+    const isNew = !isListed(asset.isin);
     sheet = { asset, holding: { ...holdingOf(asset.isin) }, range: 'start', years: false };
     sheet.initial = JSON.stringify(sheet.holding);
     $('fund-title').textContent = asset.name;
-    $('fund-meta').textContent = [asset.isin, `Clase ${asset.class}`, asset.manager].join(' · ');
+    $('fund-meta').textContent = metaOf(asset);
+    $('fund-bar').textContent = isNew ? 'Añadir a mi lista' : 'Ficha';
+    $('fund-save').textContent = isNew ? 'Añadir' : 'Guardar';
+    $('fund-remove').hidden = isNew;
+    $('units-label').textContent = asset.kind === 'accion' ? 'Acciones' : 'Participaciones';
+    $('fund-note').textContent = noteOf(asset);
+    $('fund-note').hidden = !noteOf(asset);
     const problem = problemOf(asset.isin);
     $('fund-warning').hidden = !problem;
     $('fund-warning').textContent = problem;
@@ -550,9 +711,39 @@
       alert('Indica también la fecha inicial.');
       return;
     }
-    if (!commit({ ...data, holdings: { ...data.holdings, [sheet.asset.isin]: sheet.holding } })) return;
+    const { asset, holding } = sheet;
+    if (asset.kind !== 'accion' && !asset.type && !holding.type) {
+      alert('Elige el tipo: renta variable, mixto o monetario.');
+      return;
+    }
+    const isNew = !isListed(asset.isin);
+    if (!commit({
+      ...data,
+      holdings: { ...data.holdings, [asset.isin]: holding },
+      assets: withAsset(asset),
+      aside: data.aside.filter((i) => i !== asset.isin),
+    })) return;
+    if (isNew) {
+      saveCache();
+      current = '';
+      $('add-sheet').close();
+    }
     $('fund-sheet').close();
-    render();
+  });
+  $('fund-remove').addEventListener('click', () => {
+    const { isin, name } = sheet.asset;
+    if (!confirm(`¿Quitar ${name} de tu lista? Se borran sus participaciones y su fecha, y sale de tus carteras.`)) return;
+    const { [isin]: gone, ...holdings } = data.holdings;
+    const groups = data.groups.map((g) => ({ ...g, isins: g.isins.filter((i) => i !== isin) })).filter((g) => g.isins.length);
+    if (!commit(prune({ ...data, holdings, groups, aside: [...data.aside, isin] }))) return;
+    saveCache();
+    $('fund-sheet').close();
+  });
+  $('fund-sheet').addEventListener('close', () => {
+    draft = null;
+    rebuild();
+    if ($('compare-sheet').open) renderCompare();
+    showNews();
   });
   for (const id of ['units', 'price']) {
     $(id).addEventListener('keydown', (e) => {
@@ -561,6 +752,123 @@
       $(id).blur();
     });
   }
+
+  // ---------- Buscar y añadir ----------
+
+  const withAsset = (asset) => (catalog.some((a) => a.isin === asset.isin) ? data.assets : { ...data.assets, [asset.isin]: asset });
+
+  // Olvida los activos en estudio más antiguos que ya no se usan
+  function prune(next) {
+    const idle = Object.keys(next.assets).filter((i) => next.aside.includes(i) && !next.compare.includes(i));
+    const old = new Set(idle.slice(0, Math.max(0, idle.length - MAX_RESEARCH)));
+    return {
+      ...next,
+      assets: Object.fromEntries(Object.entries(next.assets).filter(([i]) => !old.has(i))),
+      aside: next.aside.filter((i) => !old.has(i)),
+    };
+  }
+
+  // Datos y valores de un resultado de la búsqueda, listos para usarse
+  async function prepare(found) {
+    const asset = known().find((a) => a.isin === found.isin) ?? await window.Market.describe(found);
+    if (historyOf(asset.isin).length < 2) {
+      const before = draft;
+      draft = asset;
+      try {
+        await updateAsset(asset);
+      } finally {
+        draft = before;
+      }
+    }
+    return asset;
+  }
+
+  function explain(error) {
+    if (error.currency) return `Cotiza en ${error.currency} y no hay cambio oficial a euros: no se puede añadir.`;
+    if (error.message === 'ISIN distinto') return 'La ficha encontrada no corresponde a ese ISIN, así que no se añade.';
+    if (error.message === 'sin valores') return 'Ese activo no tiene valores publicados.';
+    return 'No se ha podido consultar. Comprueba la conexión y vuelve a intentarlo.';
+  }
+
+  // Busca fuera de la app y muestra los resultados; choose(activo) al elegir uno
+  function lookup(text, box, hint, choose) {
+    const token = {};
+    box.token = token; // si se busca otra cosa antes de terminar, este resultado se ignora
+    const say = (message) => {
+      hint.textContent = message;
+      hint.hidden = !message;
+    };
+    box.replaceChildren();
+    const code = text.toUpperCase().replace(/\s/g, '');
+    if (/^[A-Z]{2}[A-Z0-9]{9}\d$/.test(code) && !isIsin(code)) {
+      say('Ese ISIN no es correcto: revisa los caracteres.');
+      return;
+    }
+    if (text.length < 2) {
+      say('Escribe el ISIN o al menos dos letras del nombre.');
+      return;
+    }
+    say('Buscando…');
+    window.Market.search(text).then((found) => {
+      if (box.token !== token) return;
+      say(found.length ? 'Comprueba el nombre y la clase antes de elegir.' : isIsin(code)
+        ? 'No se ha encontrado ese ISIN.'
+        : 'No se ha encontrado nada con ese nombre. Prueba con el ISIN o con el nombre completo de la empresa.');
+      box.replaceChildren(...found.map((asset) => {
+        const button = make('button', 'option found');
+        button.type = 'button';
+        const label = make('span');
+        const detail = asset.kind === 'fondo' ? [asset.code, asset.currency] : [KINDS[asset.kind], asset.symbol.split(':')[0], asset.market];
+        label.append(make('span', 'pick-name', asset.name), make('small', '', detail.join(' · ')));
+        button.append(label);
+        button.addEventListener('click', async () => {
+          for (const other of box.children) other.disabled = true;
+          button.classList.add('busy');
+          say('Descargando sus valores…');
+          try {
+            const ready = await prepare(asset);
+            if (box.token === token) choose(ready);
+          } catch (error) {
+            if (box.token === token) say(explain(error));
+          }
+          for (const other of box.children) other.disabled = false;
+          button.classList.remove('busy');
+        });
+        return button;
+      }));
+    }).catch((error) => {
+      if (box.token === token) say(explain(error));
+    });
+  }
+
+  $('add-btn').addEventListener('click', () => {
+    $('add-text').value = '';
+    $('add-options').token = null;
+    $('add-options').replaceChildren();
+    $('add-hint').hidden = false;
+    $('add-hint').textContent = 'Los fondos, mejor por su ISIN: así aciertas con la clase exacta. Las acciones, por su nombre.';
+    $('add-sheet').showModal();
+    $('add-text').focus();
+  });
+  $('add-cancel').addEventListener('click', () => $('add-sheet').close());
+  $('add-sheet').addEventListener('close', () => {
+    $('add-options').token = null;
+    showNews();
+  });
+  $('add-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    $('add-text').blur();
+    lookup($('add-text').value.trim(), $('add-options'), $('add-hint'), (asset) => {
+      if (known().some((a) => a.isin === asset.isin) && isListed(asset.isin)) {
+        $('add-hint').textContent = `${asset.name} ya está en tu lista.`;
+        return;
+      }
+      $('add-hint').textContent = 'Comprueba el nombre y la clase antes de elegir.';
+      if (!known().some((a) => a.isin === asset.isin)) draft = asset;
+      rebuild();
+      openFund(asset);
+    });
+  });
 
   // ---------- Carteras ----------
 
@@ -576,7 +884,7 @@
     $('group-name').value = group?.name ?? '';
     $('group-name').placeholder = `Cartera ${data.groups.length + 1}`;
     $('group-delete').hidden = !group;
-    const sorted = [...catalog].sort((a, b) => COLLATOR.compare(a.name, b.name));
+    const sorted = listed().sort((a, b) => COLLATOR.compare(a.name, b.name));
     $('group-funds').replaceChildren(...sorted.map((asset) => {
       const label = make('label', 'field pick');
       const text = make('span', '', asset.name);
@@ -623,19 +931,7 @@
   let compareRange = '5';
   let choosing = false; // lista de sugerencias a la vista
 
-  const fold = (text) => text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-
-  // Dígito de control del ISIN (Luhn sobre las letras convertidas en números)
-  function isIsin(text) {
-    if (!/^[A-Z]{2}[A-Z0-9]{9}\d$/.test(text)) return false;
-    const digits = [...text].map((c) => parseInt(c, 36)).join('');
-    return [...digits].reverse().reduce((sum, d, i) => {
-      const n = Number(d) * (i % 2 ? 2 : 1);
-      return sum + (n > 9 ? n - 9 : n);
-    }, 0) % 10 === 0;
-  }
-
-  const compared = () => data.compare.map((isin) => catalog.find((a) => a.isin === isin)).filter(Boolean);
+  const compared = () => data.compare.map((isin) => known().find((a) => a.isin === isin)).filter(Boolean);
 
   function key(i) {
     const node = make('span', 'key', String(i + 1));
@@ -643,8 +939,10 @@
     return node;
   }
 
-  function setCompared(isins) {
-    if (!commit({ ...data, compare: isins })) return;
+  function setCompared(isins, extra = {}) {
+    if (!commit(prune({ ...data, ...extra, compare: isins }))) return;
+    saveCache();
+    $('compare-options').token = null;
     choosing = false;
     $('compare-search').value = '';
     $('compare-search').blur();
@@ -654,24 +952,22 @@
   function renderOptions() {
     const text = $('compare-search').value.trim();
     const words = fold(text).split(/\s+/);
-    const free = catalog.filter((a) => !data.compare.includes(a.isin));
-    const found = free.filter((a) => words.every((w) => fold(`${a.name} ${a.isin} ${a.manager}`).includes(w)))
+    const free = known().filter((a) => !data.compare.includes(a.isin));
+    const found = free.filter((a) => words.every((w) => fold(`${a.name} ${a.isin} ${a.code ?? ''} ${a.manager ?? ''}`).includes(w)))
       .sort((a, b) => COLLATOR.compare(a.name, b.name));
     $('compare-options').replaceChildren(...(choosing || text || !compared().length ? found : []).map((asset) => {
       const button = make('button', 'option');
       button.type = 'button';
-      button.append(make('span', 'pick-name', asset.name), make('small', '', asset.isin));
+      button.append(make('span', 'pick-name', asset.name), make('small', '', asset.code || asset.isin));
       button.addEventListener('click', () => setCompared([...compared().map((a) => a.isin), asset.isin]));
       return button;
     }));
+    $('compare-options').token = null;
+    $('compare-more').hidden = text.length < 2;
+    $('compare-more').textContent = `Buscar «${text}» fuera de mi lista`;
     const code = text.toUpperCase().replace(/\s/g, '');
-    let hint = compared().length < 2 ? `Elige entre 2 y ${MAX_COMPARED} activos.` : '';
+    let hint = compared().length < 2 ? `Elige entre 2 y ${MAX_COMPARED} activos. Puedes buscar cualquiera, aunque no esté en tu lista.` : '';
     if (data.compare.includes(code)) hint = 'Ese activo ya está en la comparación.';
-    else if (text && !found.length) {
-      if (isIsin(code)) hint = 'Ese ISIN todavía no está en la aplicación.';
-      else if (/^[A-Z]{2}[A-Z0-9]{10}$/.test(code)) hint = 'Ese ISIN no es correcto: revisa los caracteres.';
-      else hint = 'No hay ningún activo con ese ISIN o nombre.';
-    }
     $('compare-hint').textContent = hint;
     $('compare-hint').hidden = !hint;
   }
@@ -684,7 +980,12 @@
       remove.type = 'button';
       remove.setAttribute('aria-label', `Quitar ${asset.name}`);
       remove.addEventListener('click', () => setCompared(assets.filter((a) => a !== asset).map((a) => a.isin)));
-      row.append(key(i), make('span', 'pick-name', asset.name), remove);
+      const open = make('button', 'pick-open');
+      open.type = 'button';
+      open.append(make('span', 'pick-name', asset.name));
+      if (!isListed(asset.isin)) open.append(make('small', '', 'En estudio · Tocar para añadir a mi lista'));
+      open.addEventListener('click', () => openFund(asset));
+      row.append(key(i), open, remove);
       return row;
     }));
     $('compare-picks').hidden = !assets.length;
@@ -777,8 +1078,27 @@
     e.preventDefault();
     const options = $('compare-options').querySelectorAll('.option');
     if ($('compare-search').value.trim() && options.length === 1) options[0].click();
+    else if ($('compare-search').value.trim() && !options.length) searchOutside();
     else $('compare-search').blur();
   });
+  function searchOutside() {
+    $('compare-search').blur();
+    $('compare-more').hidden = true;
+    lookup($('compare-search').value.trim(), $('compare-options'), $('compare-hint'), (asset) => {
+      if (data.compare.includes(asset.isin)) {
+        $('compare-hint').textContent = 'Ese activo ya está en la comparación.';
+        return;
+      }
+      const isins = [...compared().map((a) => a.isin), asset.isin];
+      // Si no se conocía, queda en estudio: no cuenta en el total ni en las carteras
+      if (known().some((a) => a.isin === asset.isin)) setCompared(isins);
+      else setCompared(isins, { assets: withAsset(asset), aside: [...data.aside, asset.isin] });
+      rebuild();
+      renderCompare();
+    });
+  }
+  $('compare-more').addEventListener('click', searchOutside);
+  $('compare-sheet').addEventListener('close', showNews);
   $('compare-form').addEventListener('submit', (e) => {
     e.preventDefault();
     $('compare-sheet').close();
@@ -816,12 +1136,12 @@
     const cell = (v, s) => ({ v, s });
     const all = [{ name: 'Total', p: portfolio() }, ...data.groups.map((g) => ({ name: g.name, p: portfolio(g.isins) }))];
 
-    const holdings = [head(['Cartera', 'Activo', 'ISIN', 'Clase', 'Tipo', 'Participaciones', 'Fecha inicial', 'Fecha del valor inicial', 'Valor inicial', 'Fecha del valor actual', 'Valor actual', 'Variación %', 'Importe inicial', 'Importe actual', 'Diferencia', 'Peso'])];
+    const holdings = [head(['Cartera', 'Activo', 'ISIN o símbolo', 'Clase o mercado', 'Tipo', 'Participaciones', 'Fecha inicial', 'Fecha del valor inicial', 'Valor inicial', 'Fecha del valor actual', 'Valor actual', 'Variación %', 'Importe inicial', 'Importe actual', 'Diferencia', 'Peso'])];
     const split = [head(['Cartera', 'Tipo', 'Importe actual', 'Peso'])];
     for (const { name, p } of all) {
       for (const i of p.items) {
         holdings.push([
-          name, i.asset.name, i.asset.isin, i.asset.class, TYPE_LABEL[i.type], cell(i.holding.units, 'num'),
+          name, i.asset.name, i.asset.code || i.asset.isin, i.asset.class || i.asset.market || '', TYPE_LABEL[i.type], cell(i.holding.units, 'num'),
           cell(i.holding.start || null, 'date'), cell(i.from?.[0], 'date'), cell(i.from?.[1], 'num'),
           cell(i.last?.[0], 'date'), cell(i.last?.[1], 'num'), cell(i.ratio, 'pct'), cell(i.cost, 'euro'),
           cell(i.value, 'euro'), cell(i.cost === null ? null : i.value - i.cost, 'euro'), cell(i.weight, 'pct'),
@@ -836,15 +1156,15 @@
     }
 
     const years = [head(['Activo', 'ISIN', 'Año', 'Valor al cierre', 'Rentabilidad'])];
-    for (const asset of catalog) {
+    for (const asset of listed()) {
       for (const y of yearly(asset.isin)) {
-        years.push([asset.name, asset.isin, y.running ? `${y.year} (hasta la fecha)` : y.year, cell(y.end, 'num'), cell(y.ratio, 'pct')]);
+        years.push([asset.name, asset.code || asset.isin, y.running ? `${y.year} (hasta la fecha)` : y.year, cell(y.end, 'num'), cell(y.ratio, 'pct')]);
       }
       years.push([]);
     }
     const annual = [head(['Activo', 'ISIN', 'Hasta', ...PERIODS.map((n) => `${n} años`)])];
-    for (const asset of catalog) {
-      annual.push([asset.name, asset.isin, cell(historyOf(asset.isin).at(-1)?.[0], 'date'), ...PERIODS.map((n) => {
+    for (const asset of listed()) {
+      annual.push([asset.name, asset.code || asset.isin, cell(historyOf(asset.isin).at(-1)?.[0], 'date'), ...PERIODS.map((n) => {
         const ratio = annualized(asset.isin, n);
         return ratio === null ? '—' : cell(ratio, 'pct');
       })]);
@@ -889,7 +1209,10 @@
       return;
     }
     if (!confirm('La copia sustituirá las participaciones, fechas y carteras actuales. ¿Continuar?')) return;
-    if (commit(clean(raw))) render();
+    if (!commit(clean(raw))) return;
+    rebuild();
+    render();
+    refresh();
   });
 
   // ---------- Valores y versión nueva ----------
@@ -900,20 +1223,22 @@
     if (loading) return;
     loading = true;
     try {
-      const [assets, published] = await Promise.all(['data/catalog.json', 'data/values.json'].map((f) =>
+      const [assets, fresh] = await Promise.all(['data/catalog.json', 'data/values.json'].map((f) =>
         fetch(f, { cache: 'no-cache' }).then((r) => (r.ok ? r.json() : Promise.reject(new Error(f))))));
       catalog = assets;
-      values = published;
+      published = fresh;
       loadError = false;
     } catch {
       loadError = true; // si ya había valores, siguen a la vista con su fecha
     }
     loading = false;
-    if (!document.querySelector('dialog[open]')) render();
+    rebuild();
+    showNews();
+    refresh();
   }
 
   // Si hay una versión publicada distinta de la cargada, se recarga sola al volver a la app
-  const APP_FILES = ['./', 'app.js', 'xlsx.js', 'styles.css'];
+  const APP_FILES = ['./', 'app.js', 'market.js', 'xlsx.js', 'styles.css'];
   let loadedVersion = null;
 
   async function checkForUpdate() {

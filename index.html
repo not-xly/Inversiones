@@ -19,6 +19,9 @@
   <header class="topbar">
     <h1>Inversiones</h1>
     <button type="button" class="round wide-round" id="compare-btn">Comparar</button>
+    <button type="button" class="round primary" id="add-btn" aria-label="Añadir fondo o acción">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+    </button>
     <button type="button" class="round" id="menu-btn" aria-label="Más opciones" aria-expanded="false">
       <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>
     </button>
@@ -44,8 +47,8 @@
     <form id="fund-form" autocomplete="off">
       <div class="sheet-bar">
         <button type="button" class="link" id="fund-cancel">Cancelar</button>
-        <h2>Ficha</h2>
-        <button type="submit" class="link strong">Guardar</button>
+        <h2 id="fund-bar"></h2>
+        <button type="submit" class="link strong" id="fund-save"></button>
       </div>
       <div class="sheet-body">
         <div class="fund-head">
@@ -53,6 +56,7 @@
           <p id="fund-meta"></p>
         </div>
         <p class="alert" id="fund-warning" hidden></p>
+        <p class="hint" id="fund-note" hidden></p>
         <div class="card stats" id="fund-stats"></div>
 
         <div class="card chart-card">
@@ -66,7 +70,7 @@
 
         <h3>Tus datos</h3>
         <div class="group">
-          <label class="field"><span>Participaciones</span><input id="units" type="text" inputmode="decimal" placeholder="0"></label>
+          <label class="field"><span id="units-label"></span><input id="units" type="text" inputmode="decimal" placeholder="0"></label>
           <label class="field"><span>Fecha inicial</span><input id="start" type="date"></label>
           <label class="field"><span>Valor inicial</span><input id="price" type="text" inputmode="decimal"></label>
         </div>
@@ -74,9 +78,28 @@
 
         <h3>Tipo</h3>
         <div class="segmented" id="types" role="group" aria-label="Tipo de activo"></div>
+        <p class="hint" id="type-hint" hidden></p>
 
         <button type="button" class="wide" id="years-btn" aria-expanded="false">Ver histórico por años</button>
         <div id="years" hidden></div>
+        <button type="button" class="group danger" id="fund-remove">Quitar de mi lista</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="sheet" id="add-sheet" aria-labelledby="add-title">
+    <form id="add-form" autocomplete="off">
+      <div class="sheet-bar">
+        <button type="button" class="link" id="add-cancel">Cancelar</button>
+        <h2 id="add-title">Añadir</h2>
+        <button type="submit" class="link strong" id="add-search">Buscar</button>
+      </div>
+      <div class="sheet-body">
+        <div class="group">
+          <label class="field"><input id="add-text" type="text" placeholder="ISIN del fondo o nombre de la acción" aria-label="ISIN del fondo o nombre de la acción" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="search"></label>
+          <div id="add-options"></div>
+        </div>
+        <p class="hint" id="add-hint"></p>
       </div>
     </form>
   </dialog>
@@ -112,6 +135,7 @@
         <div class="group" id="compare-add">
           <label class="field"><input id="compare-search" type="text" placeholder="Añadir por ISIN o nombre" aria-label="Añadir por ISIN o nombre" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="done"></label>
           <div id="compare-options"></div>
+          <button type="button" class="option more" id="compare-more" hidden></button>
         </div>
         <p class="hint" id="compare-hint"></p>
         <div id="compare-result" hidden>
@@ -128,6 +152,7 @@
   </dialog>
 
   <script src="xlsx.js"></script>
+  <script src="market.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
