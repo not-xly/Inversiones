@@ -2,7 +2,7 @@
   'use strict';
 
   const STORAGE_KEY = 'inversiones-v1';
-  const TYPES = [['variable', 'Renta variable'], ['mixto', 'Mixto'], ['monetario', 'Monetario']];
+  const TYPES = [['variable', 'Renta variable'], ['mixto', 'Mixto'], ['fija', 'Renta fija'], ['monetario', 'Monetario']];
   const TYPE_LABEL = Object.fromEntries(TYPES);
   // Datos del ejemplo inicial; se cambian en la ficha de cada activo
   const EXAMPLE = { units: 100, start: '2024-05-20', isins: ['LU0996182563', 'LU1966822956', 'ES0182769002', 'ES0173311103', 'ES0110407097', 'LU1213836080'] };
@@ -713,7 +713,7 @@
     }
     const { asset, holding } = sheet;
     if (asset.kind !== 'accion' && !asset.type && !holding.type) {
-      alert('Elige el tipo: renta variable, mixto o monetario.');
+      alert('Elige el tipo: renta variable, mixto, renta fija o monetario.');
       return;
     }
     const isNew = !isListed(asset.isin);

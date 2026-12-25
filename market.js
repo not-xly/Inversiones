@@ -108,9 +108,10 @@ window.Market = (() => {
 
   function typeOf(category) {
     if (/money market/i.test(category)) return 'monetario';
+    if (/\bbonds?\b|fixed income/i.test(category)) return 'fija'; // antes que mixto: hay «Flexible Bond»
     if (/allocation|target date|mixed|flexible|multi-?asset/i.test(category)) return 'mixto';
     if (/equity|stock|large-cap|mid-cap|small-cap/i.test(category)) return 'variable';
-    return ''; // renta fija, alternativos…: lo decide el usuario
+    return ''; // alternativos, materias primas…: lo decide el usuario
   }
 
   // Completa un resultado de la búsqueda y comprueba en la ficha oficial que el ISIN es el pedido

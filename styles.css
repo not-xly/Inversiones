@@ -15,8 +15,9 @@
   --serie-2: #2f6fc4;
   --serie-3: #a0428a;
   --type-variable: #0b6b50;
-  --type-mixto: #6fb39d;
-  --type-monetario: #bcd9cf;
+  --type-mixto: #4a9a80;
+  --type-fija: #8cc4b1;
+  --type-monetario: #c9e0d8;
   --shadow: 0 8px 30px rgba(0, 0, 0, 0.16);
 }
 
@@ -37,8 +38,9 @@
     --serie-2: #4f8fe0;
     --serie-3: #c565ac;
     --type-variable: #5ccaa5;
-    --type-mixto: #35836a;
-    --type-monetario: #1f4d3f;
+    --type-mixto: #3f957a;
+    --type-fija: #2b6954;
+    --type-monetario: #1d4337;
     --shadow: 0 8px 30px rgba(0, 0, 0, 0.6);
   }
 }
@@ -256,7 +258,7 @@ textarea {
 
 .legend {
   display: grid;
-  grid-template-columns: repeat(3, auto);
+  grid-template-columns: repeat(4, auto);
   justify-content: space-between;
   margin: 0;
   font-size: 13px;
@@ -503,6 +505,12 @@ li + li .row::before {
 
 .chart-card .segmented button[aria-pressed="true"],
 #types button[aria-pressed="true"] { color: var(--tint); }
+
+#types button {
+  flex: auto;
+  padding: 0 4px;
+  font-size: 13px;
+}
 
 .readout {
   margin: 10px 2px 4px;
