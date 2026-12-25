@@ -18,6 +18,7 @@
 <body>
   <header class="topbar">
     <h1>Inversiones</h1>
+    <button type="button" class="round wide-round" id="compare-btn">Comparar</button>
     <button type="button" class="round" id="menu-btn" aria-label="Más opciones" aria-expanded="false">
       <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>
     </button>
@@ -60,6 +61,9 @@
           <div class="chart" id="chart"></div>
         </div>
 
+        <h3>Rentabilidad anualizada</h3>
+        <div class="card stats" id="annual"></div>
+
         <h3>Tus datos</h3>
         <div class="group">
           <label class="field"><span>Participaciones</span><input id="units" type="text" inputmode="decimal" placeholder="0"></label>
@@ -92,6 +96,33 @@
         <div class="group" id="group-funds"></div>
         <p class="hint">Un activo puede estar en varias carteras. En el total se cuenta una sola vez.</p>
         <button type="button" class="group danger" id="group-delete">Eliminar cartera</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="sheet" id="compare-sheet" aria-labelledby="compare-title">
+    <form id="compare-form" autocomplete="off">
+      <div class="sheet-bar">
+        <span></span>
+        <h2 id="compare-title">Comparador</h2>
+        <button type="submit" class="link strong">Listo</button>
+      </div>
+      <div class="sheet-body">
+        <div class="group" id="compare-picks"></div>
+        <div class="group" id="compare-add">
+          <label class="field"><input id="compare-search" type="text" placeholder="Añadir por ISIN o nombre" aria-label="Añadir por ISIN o nombre" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="done"></label>
+          <div id="compare-options"></div>
+        </div>
+        <p class="hint" id="compare-hint"></p>
+        <div id="compare-result" hidden>
+          <div class="card chart-card">
+            <div class="segmented" id="compare-ranges" role="group" aria-label="Periodo de la comparación"></div>
+            <p class="readout" id="compare-readout"></p>
+            <div class="chart" id="compare-chart"></div>
+          </div>
+          <p class="hint" id="compare-note"></p>
+          <div id="compare-table"></div>
+        </div>
       </div>
     </form>
   </dialog>

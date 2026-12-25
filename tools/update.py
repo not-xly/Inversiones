@@ -17,8 +17,9 @@ from pathlib import Path
 DATA = Path(__file__).resolve().parent.parent / 'data'
 CATALOG = DATA / 'catalog.json'
 VALUES = DATA / 'values.json'
-FIRST_DAY = dt.date(2020, 12, 15)
+FIRST_DAY = dt.date(2016, 12, 1)  # permite calcular 10 años
 MAX_JUMP = 0.12       # un salto mayor entre valores seguidos necesita confirmarse en las dos fuentes
+MAX_WEEKEND = 0.01    # un valor de fin de semana no puede salirse más de esto de los días de alrededor
 MAX_MISMATCH = 0.005  # diferencia admitida entre fuentes para el mismo día
 
 
@@ -72,6 +73,18 @@ def financial_times(isin, start):
     return values
 
 
+def drop_weekend_errors(history, official):
+    """FT publica a veces en sábado o domingo valores que no son de esta clase del fondo."""
+    weekend = {day for day in history if dt.date.fromisoformat(day).weekday() > 4}
+    days = sorted(set(history) - weekend)
+    for day in weekend - {official}:
+        before = max((d for d in days if d < day), default=None)
+        after = min((d for d in days if d > day), default=None)
+        around = [history[d] for d in (before, after) if d]
+        if not after or not min(around) * (1 - MAX_WEEKEND) <= history[day] <= max(around) * (1 + MAX_WEEKEND):
+            del history[day]
+
+
 def update(fund, old):
     warnings = []
     history = dict(old.get('history', []))
@@ -111,6 +124,7 @@ def update(fund, old):
         if before is None or day > before:
             last = new[day]
 
+    drop_weekend_errors(history, date)
     return {'history': [[day, history[day]] for day in sorted(history)],
             'closes': dict(sorted(closes.items())), 'warnings': warnings}
 

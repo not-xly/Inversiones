@@ -7,6 +7,8 @@
   // Datos del ejemplo inicial; se cambian en la ficha de cada activo
   const EXAMPLE = { units: 100, start: '2024-05-20', isins: ['LU0996182563', 'LU1966822956', 'ES0182769002', 'ES0173311103', 'ES0110407097', 'LU1213836080'] };
   const STALE_DAYS = 8;
+  const PERIODS = [3, 5, 10]; // años de las rentabilidades anualizadas
+  const MAX_COMPARED = 4;
 
   const $ = (id) => document.getElementById(id);
   const euro = new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'EUR', useGrouping: 'always' });
@@ -48,7 +50,8 @@
         name: g.name.trim(),
         isins: [...new Set((Array.isArray(g.isins) ? g.isins : []).filter((i) => typeof i === 'string'))],
       }));
-    return { holdings, groups };
+    const compare = [...new Set((Array.isArray(raw?.compare) ? raw.compare : []).filter((i) => typeof i === 'string'))].slice(0, MAX_COMPARED);
+    return { holdings, groups, compare };
   }
 
   function example() {
@@ -153,6 +156,16 @@
       rows.push({ year: y, running: y === year, end: end ?? null, ratio: end && begin ? end / begin - 1 : null });
     }
     return rows;
+  }
+
+  const yearsBefore = (iso, n) => `${Number(iso.slice(0, 4)) - n}${iso.slice(4)}`;
+
+  // Rentabilidad media por año hasta el último valor; null si el activo es más joven
+  function annualized(isin, years) {
+    const history = historyOf(isin);
+    const last = history.at(-1);
+    const from = last && valueAt(history, yearsBefore(last[0], years));
+    return from ? (last[1] / from[1]) ** (1 / years) - 1 : null;
   }
 
   // ---------- Pantalla principal ----------
@@ -283,14 +296,14 @@
 
   // ---------- Gráfico ----------
 
-  const RANGES = [['start', 'Desde inicio'], ['1', '1 año'], ['5', '5 años']];
+  const RANGES = [['start', 'Inicio'], ['1', '1 año'], ['5', '5 años'], ['10', '10 años']];
 
   function seriesFor(range, start) {
     const history = historyOf(sheet.asset.isin);
     const last = history.at(-1);
     if (!last) return [];
     let from = start;
-    if (range !== 'start') from = `${Number(last[0].slice(0, 4)) - Number(range)}${last[0].slice(4)}`;
+    if (range !== 'start') from = yearsBefore(last[0], Number(range));
     const first = from && valueAt(history, from);
     return first ? history.slice(history.indexOf(first)) : history;
   }
@@ -302,71 +315,92 @@
     return node;
   }
 
+  // Dibuja una o varias series [[fecha, valor], …] y avisa con show(fecha) al tocar.
+  // Con varias, cada línea lleva su número y su color.
+  function drawChart(box, series, format, show) {
+    box.onpointerdown = box.onpointermove = box.onpointerleave = box.onpointerup = box.onpointercancel = null;
+    const single = series.length === 1;
+    const width = box.clientWidth || 330;
+    const height = box.clientHeight || 150;
+    const right = width - 46; // hueco para las cifras del eje
+    const bottom = height - 20;
+    const all = series.flat();
+    const dates = [...new Set(all.map(([date]) => date))].sort();
+    const [first, last] = [dates[0], dates.at(-1)];
+    const nums = all.map(([, value]) => value);
+    const low = Math.min(...nums);
+    const high = Math.max(...nums);
+    const span = Date.parse(last) - Date.parse(first);
+    const x = (date) => ((Date.parse(date) - Date.parse(first)) / span) * right;
+    const y = (value) => bottom - 6 - ((value - low) / (high - low || 1)) * (bottom - 14);
+    const colour = (node, i) => {
+      if (!single) node.style.setProperty('--serie', `var(--serie-${i})`);
+      return node;
+    };
+
+    const root = svg('svg', { viewBox: `0 0 ${width} ${height}`, role: 'img', 'aria-label': `Evolución del ${longDate(first)} al ${longDate(last)}` });
+    for (const value of high > low ? [high, (high + low) / 2, low] : [high]) {
+      root.append(
+        svg('line', { class: 'grid', x1: 0, x2: right, y1: y(value), y2: y(value) }),
+        svg('text', { x: width, y: y(value) + 4, 'text-anchor': 'end' }, format(value)),
+      );
+    }
+    const month = (iso) => new Date(`${iso}T12:00:00`).toLocaleDateString('es-ES', { month: 'short', year: 'numeric' });
+    const cursor = svg('line', { class: 'cursor', y1: 0, y2: bottom, visibility: 'hidden' });
+    const extra = single ? '' : ' serie';
+    series.forEach((points, i) => {
+      const path = points.map((p, k) => `${k ? 'L' : 'M'}${x(p[0]).toFixed(1)} ${y(p[1]).toFixed(1)}`).join('');
+      if (single) root.append(svg('path', { class: 'area', d: `${path}L${right} ${bottom}L0 ${bottom}Z` }));
+      root.append(colour(svg('path', { class: `line${extra}`, d: path }), i));
+    });
+    const dots = series.map((_, i) => colour(svg('circle', { class: `dot${extra}`, r: 5 }), i));
+    root.append(
+      svg('text', { x: 0, y: height - 4 }, month(first)),
+      svg('text', { x: right, y: height - 4, 'text-anchor': 'end' }, month(last)),
+      cursor, ...dots,
+    );
+    box.replaceChildren(root);
+
+    const mark = (date, touching) => {
+      cursor.setAttribute('x1', x(date));
+      cursor.setAttribute('x2', x(date));
+      cursor.setAttribute('visibility', touching ? 'visible' : 'hidden');
+      series.forEach((points, i) => {
+        const point = valueAt(points, date) ?? points[0];
+        dots[i].setAttribute('cx', x(touching ? date : point[0]));
+        dots[i].setAttribute('cy', y(point[1]));
+      });
+      show(date);
+    };
+    const move = (event) => {
+      const time = Date.parse(first) + ((event.clientX - box.getBoundingClientRect().left) / right) * span;
+      let index = dates.findIndex((d) => Date.parse(d) >= time);
+      if (index < 0) index = dates.length - 1;
+      else if (index > 0 && time - Date.parse(dates[index - 1]) < Date.parse(dates[index]) - time) index--;
+      mark(dates[index], true);
+    };
+    const end = () => mark(last, false);
+    box.onpointerdown = box.onpointermove = move;
+    box.onpointerleave = box.onpointerup = box.onpointercancel = end;
+    end();
+  }
+
   function renderChart() {
     const points = seriesFor(sheet.range, sheet.holding.start);
     segmented($('ranges'), RANGES, sheet.range, (range) => {
       sheet.range = range;
       renderChart();
     });
-    const box = $('chart');
-    box.onpointerdown = box.onpointermove = box.onpointerleave = box.onpointerup = box.onpointercancel = null;
     if (points.length < 2) {
-      box.replaceChildren();
+      $('chart').replaceChildren();
       $('readout').textContent = 'No hay valores suficientes para este periodo.';
       return;
     }
-    const width = box.clientWidth || 330;
-    const height = 150;
-    const right = width - 46; // hueco para las cifras del eje
-    const bottom = height - 20;
-    const times = points.map(([date]) => Date.parse(date));
-    const nums = points.map(([, value]) => value);
-    const low = Math.min(...nums);
-    const high = Math.max(...nums);
-    const x = (i) => ((times[i] - times[0]) / (times.at(-1) - times[0])) * right;
-    const y = (value) => bottom - 6 - ((value - low) / (high - low || 1)) * (bottom - 14);
-    const path = points.map((p, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)} ${y(p[1]).toFixed(1)}`).join('');
-
-    const root = svg('svg', { viewBox: `0 0 ${width} ${height}`, role: 'img', 'aria-label': `Evolución del ${longDate(points[0][0])} al ${longDate(points.at(-1)[0])}` });
-    for (const value of high > low ? [high, (high + low) / 2, low] : [high]) {
-      root.append(
-        svg('line', { class: 'grid', x1: 0, x2: right, y1: y(value), y2: y(value) }),
-        svg('text', { x: width, y: y(value) + 4, 'text-anchor': 'end' }, price.format(value)),
-      );
-    }
-    const month = (iso) => new Date(`${iso}T12:00:00`).toLocaleDateString('es-ES', { month: 'short', year: 'numeric' });
-    const cursor = svg('line', { class: 'cursor', y1: 0, y2: bottom, visibility: 'hidden' });
-    const dot = svg('circle', { class: 'dot', r: 5 });
-    root.append(
-      svg('path', { class: 'area', d: `${path}L${right} ${bottom}L0 ${bottom}Z` }),
-      svg('path', { class: 'line', d: path }),
-      svg('text', { x: 0, y: height - 4 }, month(points[0][0])),
-      svg('text', { x: right, y: height - 4, 'text-anchor': 'end' }, month(points.at(-1)[0])),
-      cursor, dot,
-    );
-    box.replaceChildren(root);
-
-    const show = (index, touching) => {
-      const [date, value] = points[index];
-      cursor.setAttribute('x1', x(index));
-      cursor.setAttribute('x2', x(index));
-      cursor.setAttribute('visibility', touching ? 'visible' : 'hidden');
-      dot.setAttribute('cx', x(index));
-      dot.setAttribute('cy', y(value));
+    drawChart($('chart'), [points], (n) => price.format(n), (date) => {
+      const value = valueAt(points, date)[1];
       const ratio = value / points[0][1] - 1;
       $('readout').replaceChildren(`${longDate(date)} · ${price.format(value)} € · `, make('b', tone(ratio), change.format(ratio)));
-    };
-    const move = (event) => {
-      const time = times[0] + ((event.clientX - box.getBoundingClientRect().left) / right) * (times.at(-1) - times[0]);
-      let index = times.findIndex((t) => t >= time);
-      if (index < 0) index = times.length - 1;
-      else if (index > 0 && time - times[index - 1] < times[index] - time) index--;
-      show(index, true);
-    };
-    const end = () => show(points.length - 1, false);
-    box.onpointerdown = box.onpointermove = move;
-    box.onpointerleave = box.onpointerup = box.onpointercancel = end;
-    end();
+    });
   }
 
   // ---------- Ficha del activo ----------
@@ -390,13 +424,14 @@
   }
   const showNumber = (n) => (n ? String(n).replace('.', ',') : '');
 
+  function stat(label, text, className = '') {
+    const box = make('div');
+    box.append(make('span', '', label), make('b', className, text));
+    return box;
+  }
+
   function renderFund() {
     const m = measure(sheet.asset, sheet.holding);
-    const stat = (label, text, className = '') => {
-      const box = make('div');
-      box.append(make('span', '', label), make('b', className, text));
-      return box;
-    };
     const gain = m.cost === null ? null : m.value - m.cost;
     $('fund-stats').replaceChildren(
       stat(m.from ? longDate(m.from[0]) : 'Valor inicial', m.from ? `${price.format(m.from[1])} €` : '—'),
@@ -456,6 +491,10 @@
     $('start').value = sheet.holding.start;
     $('start').max = today();
     $('price').value = showNumber(sheet.holding.price);
+    $('annual').replaceChildren(...PERIODS.map((years) => {
+      const ratio = annualized(asset.isin, years);
+      return stat(`${years} años`, ratio === null ? '—' : change.format(ratio), tone(ratio));
+    }));
     renderFund();
     renderYears();
     $('fund-sheet').showModal();
@@ -578,6 +617,173 @@
     render();
   });
 
+  // ---------- Comparador ----------
+
+  const COMPARE_RANGES = [['1', '1 año'], ['3', '3 años'], ['5', '5 años'], ['10', '10 años']];
+  let compareRange = '5';
+  let choosing = false; // lista de sugerencias a la vista
+
+  const fold = (text) => text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+
+  // Dígito de control del ISIN (Luhn sobre las letras convertidas en números)
+  function isIsin(text) {
+    if (!/^[A-Z]{2}[A-Z0-9]{9}\d$/.test(text)) return false;
+    const digits = [...text].map((c) => parseInt(c, 36)).join('');
+    return [...digits].reverse().reduce((sum, d, i) => {
+      const n = Number(d) * (i % 2 ? 2 : 1);
+      return sum + (n > 9 ? n - 9 : n);
+    }, 0) % 10 === 0;
+  }
+
+  const compared = () => data.compare.map((isin) => catalog.find((a) => a.isin === isin)).filter(Boolean);
+
+  function key(i) {
+    const node = make('span', 'key', String(i + 1));
+    node.style.setProperty('--serie', `var(--serie-${i})`);
+    return node;
+  }
+
+  function setCompared(isins) {
+    if (!commit({ ...data, compare: isins })) return;
+    choosing = false;
+    $('compare-search').value = '';
+    $('compare-search').blur();
+    renderCompare();
+  }
+
+  function renderOptions() {
+    const text = $('compare-search').value.trim();
+    const words = fold(text).split(/\s+/);
+    const free = catalog.filter((a) => !data.compare.includes(a.isin));
+    const found = free.filter((a) => words.every((w) => fold(`${a.name} ${a.isin} ${a.manager}`).includes(w)))
+      .sort((a, b) => COLLATOR.compare(a.name, b.name));
+    $('compare-options').replaceChildren(...(choosing || text || !compared().length ? found : []).map((asset) => {
+      const button = make('button', 'option');
+      button.type = 'button';
+      button.append(make('span', 'pick-name', asset.name), make('small', '', asset.isin));
+      button.addEventListener('click', () => setCompared([...compared().map((a) => a.isin), asset.isin]));
+      return button;
+    }));
+    const code = text.toUpperCase().replace(/\s/g, '');
+    let hint = compared().length < 2 ? `Elige entre 2 y ${MAX_COMPARED} activos.` : '';
+    if (data.compare.includes(code)) hint = 'Ese activo ya está en la comparación.';
+    else if (text && !found.length) {
+      if (isIsin(code)) hint = 'Ese ISIN todavía no está en la aplicación.';
+      else if (/^[A-Z]{2}[A-Z0-9]{10}$/.test(code)) hint = 'Ese ISIN no es correcto: revisa los caracteres.';
+      else hint = 'No hay ningún activo con ese ISIN o nombre.';
+    }
+    $('compare-hint').textContent = hint;
+    $('compare-hint').hidden = !hint;
+  }
+
+  function renderCompare() {
+    const assets = compared();
+    $('compare-picks').replaceChildren(...assets.map((asset, i) => {
+      const row = make('div', 'pick-row');
+      const remove = make('button', 'remove', '×');
+      remove.type = 'button';
+      remove.setAttribute('aria-label', `Quitar ${asset.name}`);
+      remove.addEventListener('click', () => setCompared(assets.filter((a) => a !== asset).map((a) => a.isin)));
+      row.append(key(i), make('span', 'pick-name', asset.name), remove);
+      return row;
+    }));
+    $('compare-picks').hidden = !assets.length;
+    $('compare-add').hidden = assets.length >= MAX_COMPARED;
+    renderOptions();
+    const ready = assets.filter((a) => historyOf(a.isin).length > 1);
+    $('compare-result').hidden = ready.length < 2 || ready.length < assets.length;
+    if ($('compare-result').hidden) return;
+    renderCompareChart(assets);
+    renderCompareTable(assets);
+  }
+
+  function renderCompareChart(assets) {
+    segmented($('compare-ranges'), COMPARE_RANGES, compareRange, (range) => {
+      compareRange = range;
+      renderCompareChart(assets);
+    });
+    const histories = assets.map((a) => historyOf(a.isin));
+    // Mismo periodo para todos: hasta el último día común y desde que existe el más joven
+    const end = histories.map((h) => h.at(-1)[0]).sort()[0];
+    const wanted = yearsBefore(end, Number(compareRange));
+    const youngest = histories.map((h) => h[0][0]).sort().at(-1);
+    const start = youngest > wanted ? youngest : wanted;
+    const limiting = assets.filter((a, i) => histories[i][0][0] === youngest).map((a) => a.name).join(' y ');
+    $('compare-note').textContent = `Variación desde el ${longDate(start)}`
+      + (start === wanted ? ', igual para todos.' : `, cuando empieza ${limiting}: no hay datos anteriores.`);
+    const series = histories.map((h) => {
+      const base = valueAt(h, start)[1];
+      return [[start, 0], ...h.filter(([date]) => date > start && date <= end).map(([date, value]) => [date, value / base - 1])];
+    });
+    const axis = new Intl.NumberFormat('es-ES', { style: 'percent', maximumFractionDigits: 0, signDisplay: 'exceptZero' });
+    drawChart($('compare-chart'), series, (n) => axis.format(n), (date) => {
+      $('compare-readout').replaceChildren(make('span', 'date', longDate(date)), ...series.map((points, i) => {
+        const ratio = valueAt(points, date)[1];
+        const item = make('span');
+        item.append(key(i), make('b', '', percentShort.format(ratio)));
+        return item;
+      }));
+    });
+  }
+
+  const percentShort = new Intl.NumberFormat('es-ES', { style: 'percent', minimumFractionDigits: 1, maximumFractionDigits: 1, signDisplay: 'exceptZero' });
+
+  function renderCompareTable(assets) {
+    const table = (title, rows) => {
+      const node = make('table', 'years compare');
+      const head = make('tr');
+      head.append(make('th', '', ''), ...assets.map((asset, i) => {
+        const th = make('th');
+        th.setAttribute('aria-label', asset.name);
+        th.append(key(i));
+        return th;
+      }));
+      const thead = make('thead');
+      thead.append(head);
+      const body = make('tbody');
+      for (const [label, ratios] of rows) {
+        const row = make('tr');
+        row.append(make('th', '', label), ...ratios.map((n) => make('td', n < 0 ? 'down' : '', n === null ? '—' : percentShort.format(n))));
+        body.append(row);
+      }
+      node.append(thead, body);
+      return [make('h3', '', title), node];
+    };
+    const byYear = assets.map((a) => yearly(a.isin));
+    const years = [...new Set(byYear.flat().map((y) => y.year))].sort((a, b) => b - a).slice(0, 6);
+    $('compare-table').replaceChildren(
+      ...table('Rentabilidad anualizada', PERIODS.map((n) => [`${n} años`, assets.map((a) => annualized(a.isin, n))])),
+      ...table('Rentabilidad por años', years.map((year) =>
+        [byYear.flat().some((y) => y.year === year && y.running) ? `${year}*` : String(year), byYear.map((rows) => rows.find((y) => y.year === year)?.ratio ?? null)])),
+      make('p', 'hint', '* Hasta el último valor publicado. El guion indica que el activo no tiene datos de todo ese periodo.'),
+    );
+  }
+
+  $('compare-btn').addEventListener('click', () => {
+    choosing = false;
+    $('compare-search').value = '';
+    $('compare-sheet').showModal();
+    renderCompare();
+    $('compare-sheet').querySelector('.sheet-body').scrollTop = 0;
+    document.activeElement?.blur();
+  });
+  $('compare-search').addEventListener('focus', () => {
+    choosing = true;
+    renderOptions();
+  });
+  $('compare-search').addEventListener('input', renderOptions);
+  $('compare-search').addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    const options = $('compare-options').querySelectorAll('.option');
+    if ($('compare-search').value.trim() && options.length === 1) options[0].click();
+    else $('compare-search').blur();
+  });
+  $('compare-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    $('compare-sheet').close();
+  });
+
   // ---------- Excel y copia de seguridad ----------
 
   function toggleMenu(open) {
@@ -636,9 +842,17 @@
       }
       years.push([]);
     }
+    const annual = [head(['Activo', 'ISIN', 'Hasta', ...PERIODS.map((n) => `${n} años`)])];
+    for (const asset of catalog) {
+      annual.push([asset.name, asset.isin, cell(historyOf(asset.isin).at(-1)?.[0], 'date'), ...PERIODS.map((n) => {
+        const ratio = annualized(asset.isin, n);
+        return ratio === null ? '—' : cell(ratio, 'pct');
+      })]);
+    }
     return [
       { name: 'Carteras', rows: holdings, widths: [16, 30, 16, 20, 16, 15, 13, 21, 13, 21, 13, 12, 16, 16, 16, 10] },
       { name: 'Reparto por tipo', rows: split, widths: [16, 18, 16, 10] },
+      { name: 'Rentabilidad anualizada', rows: annual, widths: [30, 16, 13, 12, 12, 12] },
       { name: 'Histórico por años', rows: years, widths: [30, 16, 22, 16, 14] },
     ];
   }
