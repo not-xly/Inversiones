@@ -368,6 +368,31 @@
     return from ? (last[1] / from[1]) ** (1 / years) - 1 : null;
   }
 
+  // Rentabilidad media por año desde las compras, según la fecha y el importe de cada una.
+  // null si falta algún dato o si, de media, el dinero lleva menos de un año: saldría un porcentaje engañoso
+  function yearlyReturn({ buys, last }) {
+    const bought = buys.filter((b) => b.buy.units);
+    // Sin participaciones se sigue el activo como si fuera una
+    const flows = (bought.length ? bought : buys.slice(0, 1)).map(({ buy, from }) => ({
+      units: buy.units || 1, price: from?.[1], years: last && buy.start ? (Date.parse(last[0]) - Date.parse(buy.start)) / 86400000 / 365.25 : NaN,
+    }));
+    if (!flows.length || flows.some((f) => !f.price || !(f.years >= 0))) return null;
+    const sum = (get) => flows.reduce((total, f) => total + get(f), 0);
+    const cost = sum((f) => f.units * f.price);
+    if (sum((f) => f.units * f.price * f.years) / cost < 0.998) return null; // un año justo son 365 días
+    const value = sum((f) => f.units) * last[1];
+    let low = -1;
+    let high = 1;
+    const grown = (rate) => sum((f) => f.units * f.price * (1 + rate) ** f.years);
+    while (grown(high) < value) high *= 2;
+    for (let i = 0; i < 60; i++) {
+      const middle = (low + high) / 2;
+      if (grown(middle) > value) high = middle;
+      else low = middle;
+    }
+    return (low + high) / 2;
+  }
+
   // ---------- Pantalla principal ----------
 
   function make(tag, className, text) {
@@ -543,16 +568,20 @@
   $('since-date').addEventListener('blur', () => { $('since-date').value = sinceDate(); });
 
   // Fila con el nombre y detalles a la izquierda, y el valor con su ganancia a la derecha
-  function makeRow(name, details, value, gain, ratio, open, gainFormat = euroChange) {
+  function makeRow(name, details, value, gain, ratio, open, gainFormat = euroChange, yearly = null) {
     const row = make('button', 'row');
     row.type = 'button';
-    const text = make('span', 'row-text');
-    text.append(make('span', 'row-name', name), ...details.map((d) => make('span', 'row-sub', d)));
-    const side = make('span', 'row-side');
-    side.append(make('span', 'row-value', value));
-    if (ratio !== null) side.append(make('span', `row-change ${tone(ratio)}`, change.format(ratio)));
-    if (gain !== null) side.append(make('span', `row-gain ${tone(gain)}`, gainFormat.format(gain)));
-    row.append(text, side);
+    const left = [make('span', 'row-name', name), ...details.map((d) => make('span', 'row-sub', d))];
+    const right = [make('span', 'row-value', value)];
+    if (ratio !== null) right.push(make('span', `row-change ${tone(ratio)}`, change.format(ratio)));
+    if (yearly !== null) right.at(-1).append(make('span', 'row-yearly', ` (${percent.format(yearly)})`));
+    if (gain !== null) right.push(make('span', `row-gain ${tone(gain)}`, gainFormat.format(gain)));
+    // Línea a línea, para que cada texto aproveche todo el hueco de la suya
+    for (let i = 0; i < Math.max(left.length, right.length); i++) {
+      const line = make('span', 'row-line');
+      line.append(left[i] ?? make('span'), right[i] ?? '');
+      row.append(line);
+    }
     row.addEventListener('click', open);
     const li = make('li');
     li.append(row);
@@ -563,15 +592,15 @@
     const details = [item.cost !== null ? `Compra ${euro.format(item.cost)}` : item.units ? 'Falta el valor de compra' : item.start ? 'Sin participaciones' : 'Sin compras'];
     const last = [];
     if (item.start) last.push(`Desde ${monthYear(item.start)}`);
-    if (item.value) last.push(`${percent.format(item.weight)} ${current ? 'de cartera' : 'del total'}`);
+    if (item.value) last.push(`peso ${percent.format(item.weight)}`);
     if (last.length) details.unshift(last.join(' · ')); // la compra, a la altura de la ganancia
-    return makeRow(item.asset.name, details, item.last ? euro.format(item.value) : 'Sin datos', item.gain, item.ratio, () => openFund(item.asset));
+    return makeRow(item.asset.name, details, item.last ? euro.format(item.value) : 'Sin datos', item.gain, item.ratio, () => openFund(item.asset), euroChange, yearlyReturn(item));
   }
 
   function buildResearchRow(item) {
     const from = item.buys[0]?.from;
     const details = from ? [`Desde ${longDate(item.start)}`, `Valor inicial ${price.format(from[1])} €`] : ['Sin valor inicial'];
-    return makeRow(item.asset.name, details, item.last ? `${price.format(item.last[1])} €` : 'Sin datos', item.gain, item.ratio, () => openFund(item.asset), unitChange);
+    return makeRow(item.asset.name, details, item.last ? `${price.format(item.last[1])} €` : 'Sin datos', item.gain, item.ratio, () => openFund(item.asset), unitChange, yearlyReturn(item));
   }
 
   const ageInDays = (iso) => (Date.parse(today()) - Date.parse(iso)) / 86400000;
@@ -598,6 +627,7 @@
         ? `Valores del ${longDate(dates[0])}.`
         : `Valores publicados entre el ${longDate(dates[0])} y el ${longDate(dates.at(-1))}.`);
     }
+    if (p.items.some((i) => yearlyReturn(i) !== null)) parts.push('Entre paréntesis, la rentabilidad media por año.');
     if (refreshing) parts.push('Actualizando…');
     else if (refreshFailed) parts.push('No se han podido actualizar todos: se muestra el último valor conocido.');
     const bad = p.items.filter((i) => problemOf(i.asset.isin)).map((i) => i.asset.name);

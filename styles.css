@@ -448,8 +448,8 @@ select.tab option { background: var(--card); color: var(--text); }
 .row {
   position: relative;
   display: flex;
-  align-items: center;
-  gap: 12px;
+  flex-direction: column;
+  justify-content: center;
   width: 100%;
   min-height: 60px;
   padding: 9px 16px;
@@ -467,22 +467,26 @@ li + li .row::before {
 
 .row:active { background: var(--fill); }
 
-.row-text {
-  flex: 1;
-  min-width: 0;
-}
-
-.row-text span,
-.row-side span {
-  display: block;
-  overflow: hidden;
-  line-height: 19px; /* igual a ambos lados, para que las líneas queden a la misma altura */
-  text-overflow: ellipsis;
+.row-line {
+  display: flex;
+  gap: 10px;
+  justify-content: space-between;
+  line-height: 19px;
   white-space: nowrap;
 }
 
-.row-text .row-name,
-.row-side .row-value { line-height: 22px; }
+.row-line:first-child { line-height: 22px; }
+
+.row-line > :first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.row-line > :nth-child(2) {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
 
 .row-name {
   font-size: 16px;
@@ -495,12 +499,6 @@ li + li .row::before {
   font-size: 13px;
 }
 
-.row-side {
-  flex: none;
-  font-variant-numeric: tabular-nums;
-  text-align: right;
-}
-
 .row-value { font-size: 16px; }
 
 .row-change {
@@ -509,6 +507,12 @@ li + li .row::before {
 }
 
 .row-gain { font-size: 13px; }
+
+.row-yearly {
+  color: var(--secondary);
+  font-size: 13px;
+  font-weight: 400;
+}
 
 .note {
   margin: 9px 16px 0;
