@@ -686,14 +686,15 @@
 
   // ---------- Gráfico ----------
 
-  const RANGES = [['start', 'Inicio'], ['month', '1 mes'], ['1', '1 año'], ['5', '5 años'], ['10', '10 años']];
+  const RANGES = [['start', 'Inicio'], ['year', 'Este año'], ['month', '1 mes'], ['1', '1 año'], ['5', '5 años'], ['10', '10 años']];
 
   function seriesFor(range, start) {
     const history = historyOf(sheet.asset.isin);
     const last = history.at(-1);
     if (!last) return [];
     let from = start;
-    if (range === 'month') from = monthBefore(last[0]);
+    if (range === 'year') from = `${last[0].slice(0, 4) - 1}-12-31`; // parte del cierre del año anterior
+    else if (range === 'month') from = monthBefore(last[0]);
     else if (range !== 'start') from = yearsBefore(last[0], Number(range));
     const first = from && valueAt(history, from);
     return first ? history.slice(history.indexOf(first)) : history;
@@ -781,7 +782,9 @@
 
   function renderChart() {
     const points = seriesFor(sheet.range, measure(sheet.asset, sheet.holding).start);
-    segmented($('ranges'), RANGES, sheet.range, (range) => {
+    // El año del último valor, que en los primeros días de enero aún puede ser el anterior
+    const year = historyOf(sheet.asset.isin).at(-1)?.[0].slice(0, 4);
+    segmented($('ranges'), RANGES.map(([id, label]) => [id, id === 'year' && year ? year : label]), sheet.range, (range) => {
       sheet.range = range;
       renderChart();
     });
