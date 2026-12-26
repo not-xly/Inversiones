@@ -685,7 +685,7 @@ li + li .row::before {
 .chart-card .segmented button[aria-pressed="true"],
 #types button[aria-pressed="true"] { color: var(--tint); }
 
-#ranges button { font-size: 13px; }
+#ranges button { font-size: 16px; }
 
 #types button {
   flex: auto;

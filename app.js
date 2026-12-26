@@ -686,7 +686,7 @@
 
   // ---------- Gráfico ----------
 
-  const RANGES = [['start', 'Inicio'], ['year', 'Este año'], ['month', '1 mes'], ['1', '1 año'], ['5', '5 años'], ['10', '10 años']];
+  const RANGES = [['start', 'Inicio'], ['year', 'Este año'], ['month', '1 m'], ['1', '1 a'], ['5', '5 a'], ['10', '10 a']];
 
   function seriesFor(range, start) {
     const history = historyOf(sheet.asset.isin);
