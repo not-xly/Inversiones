@@ -549,10 +549,17 @@
     if (document.activeElement !== $('since-date')) $('since-date').value = sinceDate();
     $('since-date').max = today();
     const c = changeSince(p.items, sinceDate());
-    $('since-result').replaceChildren(...(c.ratio === null ? [make('span', '', '—')] : [
-      make('b', tone(c.gain), change.format(c.ratio)),
-      make('span', `gain ${tone(c.gain)}`, euroChange.format(c.gain)),
-    ]));
+    const figures = ({ ratio, gain }) => (ratio === null ? [make('span', '', '—')] : [
+      make('b', tone(gain), change.format(ratio)),
+      make('span', `gain ${tone(gain)}`, euroChange.format(gain)),
+    ]);
+    $('since-result').replaceChildren(...figures(c));
+    // Solo si hay renta fija o monetario, y algo más: si no, repetiría la cifra de arriba
+    const risky = p.items.filter((i) => i.type !== 'fija' && i.type !== 'monetario');
+    const r = changeSince(risky, sinceDate());
+    const differs = r.ratio !== null && p.items.some((i) => i.value > 0 && !risky.includes(i));
+    $('since-risky').hidden = $('since-risky-label').hidden = !differs;
+    $('since-risky').replaceChildren(...figures(r));
     const notes = [];
     if (c.later) notes.push('Lo comprado después de esa fecha cuenta desde su compra.');
     if (c.partial) notes.push('No incluye compras sin valor conocido en esa fecha.');
@@ -574,7 +581,7 @@
     const left = [make('span', 'row-name', name), ...details.map((d) => make('span', 'row-sub', d))];
     const right = [make('span', 'row-value', value)];
     if (ratio !== null) right.push(make('span', `row-change ${tone(ratio)}`, change.format(ratio)));
-    if (yearly !== null) right.at(-1).append(make('span', 'row-yearly', ` (${percent.format(yearly)})`));
+    if (yearly !== null) right.at(-1).prepend(make('span', 'row-yearly', `(${percent.format(yearly)}) `));
     if (gain !== null) right.push(make('span', `row-gain ${tone(gain)}`, gainFormat.format(gain)));
     // Línea a línea, para que cada texto aproveche todo el hueco de la suya
     for (let i = 0; i < Math.max(left.length, right.length); i++) {
