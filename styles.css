@@ -699,7 +699,11 @@ li + li .row::before {
 #ranges button,
 #compare-ranges button { font-size: 16px; }
 
-#period button { font-size: 15px; }
+#period button {
+  flex: auto;
+  padding: 0 4px;
+  font-size: 15px;
+}
 #period button[aria-pressed="true"] { color: var(--tint); }
 
 /* El orden va sin caja, para no apilar dos barras iguales */

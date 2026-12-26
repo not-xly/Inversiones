@@ -45,7 +45,8 @@
   let draft = null;    // activo encontrado que aún no se ha guardado
   let loadError = false;
   let current = '';    // cartera a la vista; '' = Total, o RESEARCH
-  let period = 'all';  // lo que enseña la lista: 'all', 'months' o 'day'
+  let period = 'all';  // lo que enseña la lista: 'all', 'day' o los meses de LIST_MONTHS
+  const LIST_MONTHS = { 12: ['1 a', '1 año'], 6: ['6 m', '6 meses'], 3: ['3 m', '3 meses'] };
   let sheet = null;    // borrador de la ficha abierta
   let groupId = null;  // cartera que se está editando
   let data = load();
@@ -327,10 +328,10 @@
     const none = { ...item, from: null, base: 0, gain: null, ratio: null };
     if (history.length < 2) return none;
     const end = history.at(-1);
-    const then = period === 'day' ? history.at(-2) : valueAt(history, monthsBefore(end[0], 3));
+    const then = period === 'day' ? history.at(-2) : valueAt(history, monthsBefore(end[0], Number(period)));
     // Sin dinero invertido solo cuenta lo que ha hecho el activo
     if (research || !item.value) return then ? { ...none, from: then[0], ratio: end[1] / then[1] - 1 } : none;
-    const since = then ? then[0] : monthsBefore(end[0], 3);
+    const since = then ? then[0] : monthsBefore(end[0], Number(period));
     const { base, gain, partial, ratio } = changeSince([item], since);
     if (ratio === null) return { ...none, missing: true };
     return { ...item, from: item.start > since ? item.start : since, base, gain, ratio, missing: partial };
@@ -653,7 +654,7 @@
     const result = make('span', 'period-result');
     result.append(make('span', `row-change ${tone(gain)}`, change.format(gain / base)), make('span', `row-gain ${tone(gain)}`, euroChange.format(gain)));
     const line = make('span', 'row-line');
-    line.append(make('span', 'row-name', `${name}, ${period === 'day' ? 'último día' : '3 meses'}`), result);
+    line.append(make('span', 'row-name', `${name}, ${period === 'day' ? 'último día' : LIST_MONTHS[period][1]}`), result);
     const li = make('li', 'period-total');
     li.append(line);
     return [li];
@@ -720,7 +721,7 @@
 
   function renderPeriods(count, research) {
     $('period').hidden = !count;
-    const options = [['all', research ? 'Desde inicio' : 'Desde compra'], ['months', '3 meses'], ['day', 'Último día']];
+    const options = [['all', research ? 'Desde inicio' : 'Desde compra'], ...['12', '6', '3'].map((n) => [n, LIST_MONTHS[n][0]]), ['day', 'Último día']];
     segmented($('period'), options, period, (id) => {
       period = id;
       render();
