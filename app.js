@@ -7,6 +7,7 @@
   // Datos del ejemplo inicial; se cambian en la ficha de cada activo
   const EXAMPLE = { units: 100, start: '2024-05-20', isins: ['LU0996182563', 'LU1966822956', 'ES0182769002', 'ES0173311103', 'ES0110407097', 'LU1213836080'] };
   const STALE_DAYS = 8;
+  const FIRST_YEAR = 2021; // el histórico por años empieza aquí y crece con cada año que se completa
   const PERIODS = [3, 5, 10]; // años de las rentabilidades anualizadas
   const MAX_COMPARED = 4;
   const MAX_RESEARCH = 10;       // activos en estudio que se recuerdan sin estar en la lista ni comparándose
@@ -346,7 +347,7 @@
     if (!last) return [];
     const year = Number(last[0].slice(0, 4));
     const rows = [];
-    for (let y = year; y >= year - 5; y--) {
+    for (let y = year; y >= FIRST_YEAR; y--) {
       const end = y === year ? last[1] : closes[y];
       const begin = closes[y - 1];
       rows.push({ year: y, running: y === year, end: end ?? null, ratio: end && begin ? end / begin - 1 : null });
@@ -354,10 +355,12 @@
     return rows;
   }
 
-  function monthBefore(iso) {
-    const [year, month, day] = iso.split('-');
-    return month === '01' ? `${year - 1}-12-${day}` : `${year}-${String(month - 1).padStart(2, '0')}-${day}`;
+  function monthsBefore(iso, n) {
+    const [year, month, day] = iso.split('-').map(Number);
+    const lastDay = new Date(Date.UTC(year, month - n, 0)).getUTCDate(); // el 31 de mayo menos 3 meses es el 28 de febrero
+    return new Date(Date.UTC(year, month - 1 - n, Math.min(day, lastDay))).toISOString().slice(0, 10);
   }
+  const yearStart = (iso) => `${iso.slice(0, 4) - 1}-12-31`; // el año parte del cierre del anterior
   const yearsBefore = (iso, n) => `${Number(iso.slice(0, 4)) - n}${iso.slice(4)}`;
 
   // Rentabilidad media por año hasta el último valor; null si el activo es más joven
@@ -693,8 +696,8 @@
     const last = history.at(-1);
     if (!last) return [];
     let from = start;
-    if (range === 'year') from = `${last[0].slice(0, 4) - 1}-12-31`; // parte del cierre del año anterior
-    else if (range === 'month') from = monthBefore(last[0]);
+    if (range === 'year') from = yearStart(last[0]);
+    else if (range === 'month') from = monthsBefore(last[0], 1);
     else if (range !== 'start') from = yearsBefore(last[0], Number(range));
     const first = from && valueAt(history, from);
     return first ? history.slice(history.indexOf(first)) : history;
@@ -1315,7 +1318,7 @@
 
   // ---------- Comparador ----------
 
-  const COMPARE_RANGES = [['1', '1 año'], ['3', '3 años'], ['5', '5 años'], ['10', '10 años']];
+  const COMPARE_RANGES = [['year', 'Este año'], ['months', '3 m'], ['1', '1 a'], ['3', '3 a'], ['5', '5 a'], ['10', '10 a']];
   let compareRange = '5';
   let choosing = false; // lista de sugerencias a la vista
 
@@ -1387,14 +1390,14 @@
   }
 
   function renderCompareChart(assets) {
-    segmented($('compare-ranges'), COMPARE_RANGES, compareRange, (range) => {
-      compareRange = range;
-      renderCompareChart(assets);
-    });
     const histories = assets.map((a) => historyOf(a.isin));
     // Mismo periodo para todos: hasta el último día común y desde que existe el más joven
     const end = histories.map((h) => h.at(-1)[0]).sort()[0];
-    const wanted = yearsBefore(end, Number(compareRange));
+    segmented($('compare-ranges'), COMPARE_RANGES.map(([id, label]) => [id, id === 'year' ? end.slice(0, 4) : label]), compareRange, (range) => {
+      compareRange = range;
+      renderCompareChart(assets);
+    });
+    const wanted = compareRange === 'year' ? yearStart(end) : compareRange === 'months' ? monthsBefore(end, 3) : yearsBefore(end, Number(compareRange));
     const youngest = histories.map((h) => h[0][0]).sort().at(-1);
     const start = youngest > wanted ? youngest : wanted;
     const limiting = assets.filter((a, i) => histories[i][0][0] === youngest).map((a) => a.name).join(' y ');
@@ -1439,7 +1442,7 @@
       return [make('h3', '', title), node];
     };
     const byYear = assets.map((a) => yearly(a.isin));
-    const years = [...new Set(byYear.flat().map((y) => y.year))].sort((a, b) => b - a).slice(0, 6);
+    const years = [...new Set(byYear.flat().map((y) => y.year))].sort((a, b) => b - a);
     $('compare-table').replaceChildren(
       ...table('Rentabilidad anualizada', PERIODS.map((n) => [`${n} años`, assets.map((a) => annualized(a.isin, n))])),
       ...table('Rentabilidad por años', years.map((year) =>
