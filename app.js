@@ -92,7 +92,7 @@
     // aside: activos fuera de la lista (quitados, o solo en estudio en el comparador)
     const aside = [...new Set((Array.isArray(raw?.aside) ? raw.aside : []).filter((i) => typeof i === 'string'))];
     const since = isDate(raw?.since) ? raw.since : ''; // '' = 1 de enero del año en curso
-    const order = raw?.order === 'ratio' ? 'ratio' : ''; // orden de la lista: '' = por valor (en investigación, por nombre)
+    const order = ['ratio', 'gain'].includes(raw?.order) ? raw.order : ''; // orden de la lista: '' = por valor (en investigación, por nombre)
     return { holdings, groups, compare, assets, aside, since, order };
   }
 
@@ -643,18 +643,23 @@
     $('note').textContent = parts.join(' ');
   }
 
+  // En investigación no se ordena por euros: con una participación de cada uno no son comparables
+  const orderOf = (research) => (research && data.order === 'gain' ? '' : data.order);
+
   // El orden solo afecta a la lista: la tarta va siempre por peso
   function sorted(items, research) {
     const byName = (a, b) => COLLATOR.compare(a.asset.name, b.asset.name);
+    const order = orderOf(research);
     // Los que no tienen rentabilidad quedan al final
-    const rank = (i) => i.ratio ?? -Infinity;
-    if (data.order === 'ratio') return [...items].sort((a, b) => (rank(a) === rank(b) ? byName(a, b) : rank(b) - rank(a)));
+    const rank = (i) => i[order] ?? -Infinity;
+    if (order) return [...items].sort((a, b) => (rank(a) === rank(b) ? byName(a, b) : rank(b) - rank(a)));
     return research ? [...items].sort(byName) : items;
   }
 
   function renderOrder(count, research) {
     $('order').hidden = count < 2;
-    segmented($('order'), [['', research ? 'Por nombre' : 'Por valor'], ['ratio', 'Por rentabilidad']], data.order, (order) => {
+    const options = [['', research ? 'Nombre' : 'Valor'], ['ratio', 'Rentabilidad %'], ...(research ? [] : [['gain', 'Ganancia €']])];
+    segmented($('order'), options, orderOf(research), (order) => {
       if (commit({ ...data, order })) render();
     });
   }
