@@ -516,6 +516,17 @@ li + li .row::before {
 
 .row-gain { font-size: 13px; }
 
+.period-total {
+  padding: 11px 16px;
+  background: color-mix(in oklab, var(--tint) 8%, transparent);
+}
+
+.period-result {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+}
+
 .row-yearly {
   color: var(--secondary);
   font-size: 13px;
@@ -664,7 +675,7 @@ li + li .row::before {
 
 .segmented[hidden] { display: none; }
 
-#order { margin-top: 12px; }
+#period { margin-top: 12px; }
 
 .segmented button {
   flex: 1;
@@ -687,6 +698,42 @@ li + li .row::before {
 
 #ranges button,
 #compare-ranges button { font-size: 16px; }
+
+#period button { font-size: 15px; }
+#period button[aria-pressed="true"] { color: var(--tint); }
+
+/* El orden va sin caja, para no apilar dos barras iguales */
+.order-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 6px 7px 0 16px;
+  color: var(--secondary);
+  font-size: 13px;
+}
+
+.order-line[hidden] { display: none; }
+
+.order-line:not([hidden]) + .list { margin-top: 4px; }
+
+#order {
+  padding: 0;
+  background: none;
+}
+
+#order button {
+  flex: none;
+  height: 36px;
+  padding: 0 9px;
+  color: inherit;
+  font-size: 13px;
+}
+
+#order button[aria-pressed="true"] {
+  background: none;
+  box-shadow: none;
+  color: var(--tint);
+}
 
 #types button {
   flex: auto;

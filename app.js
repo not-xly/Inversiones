@@ -45,6 +45,7 @@
   let draft = null;    // activo encontrado que aún no se ha guardado
   let loadError = false;
   let current = '';    // cartera a la vista; '' = Total, o RESEARCH
+  let period = 'all';  // lo que enseña la lista: 'all', 'months' o 'day'
   let sheet = null;    // borrador de la ficha abierta
   let groupId = null;  // cartera que se está editando
   let data = load();
@@ -316,7 +317,23 @@
         gain += value - from;
       }
     }
-    return { gain, later, partial, ratio: base ? gain / base : null };
+    return { base, gain, later, partial, ratio: base ? gain / base : null };
+  }
+
+  // El mismo activo con el cambio del periodo elegido. Cada uno se mide hasta su
+  // último valor publicado, que no es del mismo día en todos
+  function inPeriod(item, research) {
+    const history = historyOf(item.asset.isin);
+    const none = { ...item, from: null, base: 0, gain: null, ratio: null };
+    if (history.length < 2) return none;
+    const end = history.at(-1);
+    const then = period === 'day' ? history.at(-2) : valueAt(history, monthsBefore(end[0], 3));
+    // Sin dinero invertido solo cuenta lo que ha hecho el activo
+    if (research || !item.value) return then ? { ...none, from: then[0], ratio: end[1] / then[1] - 1 } : none;
+    const since = then ? then[0] : monthsBefore(end[0], 3);
+    const { base, gain, partial, ratio } = changeSince([item], since);
+    if (ratio === null) return { ...none, missing: true };
+    return { ...item, from: item.start > since ? item.start : since, base, gain, ratio, missing: partial };
   }
 
   const sinceDate = () => data.since || `${today().slice(0, 4)}-01-01`;
@@ -613,6 +630,35 @@
     return makeRow(item.asset.name, details, item.last ? `${price.format(item.last[1])} €` : 'Sin datos', item.gain, item.ratio, () => openFund(item.asset), unitChange, yearlyReturn(item));
   }
 
+  function buildPeriodRow(item, research) {
+    const li = make('li');
+    const row = make('button', 'row');
+    row.type = 'button';
+    const top = make('span', 'row-line');
+    top.append(make('span', 'row-name', item.asset.name), make('span', `row-change ${tone(item.ratio ?? 0)}`, item.ratio === null ? '—' : change.format(item.ratio)));
+    const parts = [!item.last ? 'Sin datos' : research ? `${price.format(item.last[1])} €` : euro.format(item.value)];
+    if (item.from) parts.push(period === 'day' ? longDate(item.last[0]) : `Desde ${longDate(item.from)}`);
+    const bottom = make('span', 'row-line');
+    bottom.append(make('span', 'row-sub', parts.join(' · ')), item.gain === null ? '' : make('span', `row-gain ${tone(item.gain)}`, euroChange.format(item.gain)));
+    row.append(top, bottom);
+    row.addEventListener('click', () => openFund(item.asset));
+    li.append(row);
+    return li;
+  }
+
+  function buildPeriodTotal(items, name) {
+    const base = items.reduce((sum, i) => sum + i.base, 0);
+    const gain = items.reduce((sum, i) => sum + (i.gain ?? 0), 0);
+    if (!base) return [];
+    const result = make('span', 'period-result');
+    result.append(make('span', `row-change ${tone(gain)}`, change.format(gain / base)), make('span', `row-gain ${tone(gain)}`, euroChange.format(gain)));
+    const line = make('span', 'row-line');
+    line.append(make('span', 'row-name', `${name}, ${period === 'day' ? 'último día' : '3 meses'}`), result);
+    const li = make('li', 'period-total');
+    li.append(line);
+    return [li];
+  }
+
   const ageInDays = (iso) => (Date.parse(today()) - Date.parse(iso)) / 86400000;
 
   function problemOf(isin) {
@@ -637,12 +683,17 @@
         ? `Valores del ${longDate(dates[0])}.`
         : `Valores publicados entre el ${longDate(dates[0])} y el ${longDate(dates.at(-1))}.`);
     }
-    if (p.items.some((i) => yearlyReturn(i) !== null)) parts.push('Entre paréntesis, la rentabilidad media por año.');
+    if (period === 'all' && p.items.some((i) => yearlyReturn(i) !== null)) parts.push('Entre paréntesis, la rentabilidad media por año.');
     if (refreshing) parts.push('Actualizando…');
     else if (refreshFailed) parts.push('No se han podido actualizar todos: se muestra el último valor conocido.');
     const bad = p.items.filter((i) => problemOf(i.asset.isin)).map((i) => i.asset.name);
     if (bad.length) parts.push(`Revisa: ${bad.join(', ')}.`);
-    if (p.partial) parts.push('La rentabilidad no incluye las compras a las que les falta el valor de compra.');
+    if (period === 'day' && dates[0] !== dates.at(-1)) parts.push('El último día de cada activo es el de su último valor.');
+    if (period === 'all' ? p.partial : p.items.some((i) => i.missing)) {
+      parts.push(period === 'all'
+        ? 'La rentabilidad no incluye las compras a las que les falta el valor de compra.'
+        : 'La rentabilidad no incluye las compras sin valor al empezar el periodo.');
+    }
     $('note').textContent = parts.join(' ');
   }
 
@@ -660,10 +711,19 @@
   }
 
   function renderOrder(count, research) {
-    $('order').hidden = count < 2;
+    $('order-line').hidden = count < 2;
     const options = [['', research ? 'Nombre' : 'Valor'], ['ratio', 'Rentabilidad %'], ...(research ? [] : [['gain', 'Ganancia €']])];
     segmented($('order'), options, orderOf(research), (order) => {
       if (commit({ ...data, order })) render();
+    });
+  }
+
+  function renderPeriods(count, research) {
+    $('period').hidden = !count;
+    const options = [['all', research ? 'Desde inicio' : 'Desde compra'], ['months', '3 meses'], ['day', 'Último día']];
+    segmented($('period'), options, period, (id) => {
+      period = id;
+      render();
     });
   }
 
@@ -682,9 +742,17 @@
     }
     renderPie(research ? [] : p.items);
     $('list').hidden = !p.items.length;
+    renderPeriods(p.items.length, research);
     renderOrder(p.items.length, research);
-    $('list').replaceChildren(...sorted(p.items, research).map(research ? buildResearchRow : buildRow));
-    renderNote(p);
+    if (period === 'all') {
+      $('list').replaceChildren(...sorted(p.items, research).map(research ? buildResearchRow : buildRow));
+      renderNote(p);
+      return;
+    }
+    const items = sorted(p.items.map((i) => inPeriod(i, research)), research);
+    const total = research || items.length < 2 ? [] : buildPeriodTotal(items, group ? 'Cartera' : 'Todo');
+    $('list').replaceChildren(...total, ...items.map((i) => buildPeriodRow(i, research)));
+    renderNote({ ...p, items });
   }
 
   // ---------- Gráfico ----------
