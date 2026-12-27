@@ -245,8 +245,6 @@ select.tab option { background: var(--card); color: var(--text); }
   font-size: 14px;
 }
 
-.summary-top .link { margin: -8px; padding: 8px; }
-
 .total {
   margin: 1px 0 0;
   font-size: 36px;
@@ -875,6 +873,20 @@ li + li .row::before {
   background: var(--card);
   color: var(--tint);
   font-weight: 600;
+}
+
+.overview-line {
+  display: flex;
+  gap: 8px;
+}
+
+.overview-line .wide { margin-top: 0; }
+#overview-line:not([hidden]) + #overview { margin-top: 12px; }
+
+#group-edit {
+  flex: none;
+  width: auto;
+  padding: 0 16px;
 }
 
 .years {

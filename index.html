@@ -42,17 +42,23 @@
   </nav>
 
   <main class="main">
-    <section class="card summary">
-      <div id="summary"></div>
-      <div class="since" id="since" hidden>
-        <label>Desde <input id="since-date" type="date" aria-label="Fecha desde la que se mide la variación"></label>
-        <p class="change" id="since-result"></p>
-        <p class="since-label" id="since-risky-label" hidden>Sin renta fija ni monetario</p>
-        <p class="change" id="since-risky" hidden></p>
-        <p class="since-note" id="since-note" hidden></p>
-      </div>
-    </section>
-    <section class="card pie" id="pie" aria-label="Peso de cada activo" hidden></section>
+    <div class="overview-line" id="overview-line">
+      <button type="button" class="wide" id="overview-btn" aria-expanded="false" aria-controls="overview"></button>
+      <button type="button" class="wide" id="group-edit">Editar</button>
+    </div>
+    <div id="overview">
+      <section class="card summary">
+        <div id="summary"></div>
+        <div class="since" id="since" hidden>
+          <label>Desde <input id="since-date" type="date" aria-label="Fecha desde la que se mide la variación"></label>
+          <p class="change" id="since-result"></p>
+          <p class="since-label" id="since-risky-label" hidden>Sin renta fija ni monetario</p>
+          <p class="change" id="since-risky" hidden></p>
+          <p class="since-note" id="since-note" hidden></p>
+        </div>
+      </section>
+      <section class="card pie" id="pie" aria-label="Peso de cada activo" hidden></section>
+    </div>
     <div class="segmented" id="period" role="group" aria-label="Periodo de la lista" hidden></div>
     <div class="order-line" id="order-line" hidden>
       <span>Ordenar por</span>

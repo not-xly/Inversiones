@@ -50,6 +50,7 @@
   let current = '';    // cartera a la vista; '' = Total, o RESEARCH
   let period = 'all';  // lo que enseña la lista: 'all', 'year', 'day' o los meses de LIST_MONTHS
   const LIST_MONTHS = { 12: ['1 a', '1 año'], 6: ['6 m', '6 meses'], 3: ['3 m', '3 meses'] };
+  let overview = false; // si se ve el resumen con el reparto y la tarta
   let sheet = null;    // borrador de la ficha abierta
   let groupId = null;  // cartera que se está editando
   let data = load();
@@ -466,12 +467,6 @@
   function renderSummary(p, group) {
     const top = make('div', 'summary-top');
     top.append(make('span', '', group ? 'Valor actual de la cartera' : 'Valor total actual'));
-    if (group) {
-      const edit = make('button', 'link', 'Editar');
-      edit.type = 'button';
-      edit.addEventListener('click', () => openGroup(group));
-      top.append(edit);
-    }
     const line = make('p', 'change');
     if (p.ratio === null) line.append(make('span', '', 'Añade tus compras en la ficha de cada activo'));
     else {
@@ -727,6 +722,23 @@
     });
   }
 
+  // El resumen se abre con su botón. En investigación, o sin activos, es solo un texto y se ve siempre
+  function renderOverview(count, group, research) {
+    const optional = count > 0 && !research;
+    $('overview').hidden = optional && !overview;
+    $('overview-btn').hidden = !optional;
+    $('overview-btn').textContent = overview ? 'Ocultar situación actual' : 'Ver situación actual';
+    $('overview-btn').setAttribute('aria-expanded', String(overview));
+    $('group-edit').hidden = !group;
+    $('overview-line').hidden = !optional && !group;
+  }
+
+  $('overview-btn').addEventListener('click', () => {
+    overview = !overview;
+    render();
+  });
+  $('group-edit').addEventListener('click', () => openGroup(data.groups.find((g) => g.id === current)));
+
   function render() {
     const group = data.groups.find((g) => g.id === current);
     const research = current === RESEARCH;
@@ -741,6 +753,7 @@
       renderSince(p);
     }
     renderPie(research ? [] : p.items);
+    renderOverview(p.items.length, group, research);
     $('list').hidden = !p.items.length;
     renderPeriods(p.items.length, research);
     renderOrder(p.items.length, research);
