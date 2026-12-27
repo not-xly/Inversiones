@@ -616,10 +616,22 @@ li + li .row::before {
   font-weight: 400;
 }
 
-.fund-head { margin: 0 4px 12px; }
+/* Fuera de lo que se desplaza: siempre se ve de qué activo es la ficha */
+.fund-head {
+  flex: none;
+  padding: 10px 20px;
+  border-bottom: 0.5px solid var(--separator);
+}
+
+.sheet-bar:has(+ .fund-head) { border-bottom: 0; }
+.sheet-bar + .fund-head { padding-top: 0; }
 
 .fund-head h2 {
+  display: -webkit-box;
+  overflow: hidden;
   margin: 0;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   font-size: 22px;
   letter-spacing: -0.02em;
 }
