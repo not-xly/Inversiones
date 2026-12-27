@@ -832,7 +832,18 @@
         svg('text', { x: width, y: y(value) + 4, 'text-anchor': 'end' }, format(value)),
       );
     }
-    const label = span < 70 * 86400000 ? shortDate : monthYear;
+    const label = span < 100 * 86400000 ? shortDate : monthYear;
+    // Dos fechas intermedias, a un tercio y a dos; en periodos de pocos días podrían repetirse
+    const used = new Set([label(first), label(last)]);
+    for (const part of [1 / 3, 2 / 3]) {
+      const date = new Date(Date.parse(first) + span * part).toISOString().slice(0, 10);
+      if (used.has(label(date))) continue;
+      used.add(label(date));
+      root.append(
+        svg('line', { class: 'grid', x1: x(date), x2: x(date), y1: 0, y2: bottom }),
+        svg('text', { x: x(date), y: height - 4, 'text-anchor': 'middle' }, label(date)),
+      );
+    }
     const cursor = svg('line', { class: 'cursor', y1: 0, y2: bottom, visibility: 'hidden' });
     const extra = single ? '' : ' serie';
     series.forEach((points, i) => {
