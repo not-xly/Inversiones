@@ -343,7 +343,7 @@
     const since = then ? then[0] : wanted;
     const { base, gain, partial, ratio } = changeSince([item], since);
     if (ratio === null) return { ...none, missing: true };
-    return { ...item, base, gain, ratio, missing: partial };
+    return { ...item, base, gain, ratio, own: then ? end[1] / then[1] - 1 : null, missing: partial }; // own: lo que ha hecho el activo, se tuviera o no
   }
 
   const sinceDate = () => data.since || `${today().slice(0, 4)}-01-01`;
@@ -637,7 +637,12 @@
   // Cada cifra va en la misma línea que en «Desde compra», para que nada se mueva al cambiar de periodo
   function buildPeriodRow(item, research) {
     const value = !item.last ? 'Sin datos' : research ? `${price.format(item.last[1])} €` : euro.format(item.value);
-    const li = makeRow(item.asset.name, [item.value && !research ? `Peso ${percent.format(item.weight)}` : ''], value, item.gain, item.ratio, () => openFund(item.asset));
+    const details = [item.value && !research ? `Peso ${percent.format(item.weight)}` : ''];
+    // Con compras dentro del periodo, lo ganado no coincide con el gráfico de la ficha: se enseñan los dos
+    if (item.own != null && change.format(item.own) !== change.format(item.ratio)) {
+      details.push(`${{ fondo: 'El fondo', accion: 'La acción', etf: 'El ETF' }[item.asset.kind]}: ${change.format(item.own)}`);
+    }
+    const li = makeRow(item.asset.name, details, value, item.gain, item.ratio, () => openFund(item.asset));
     if (item.ratio === null) li.querySelectorAll('.row-line')[1].append(make('span', 'row-change', '—'));
     return li;
   }
