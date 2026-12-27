@@ -689,7 +689,17 @@ li + li .row::before {
 
 .segmented[hidden] { display: none; }
 
-#period { margin-top: 12px; }
+/* Al bajar por la lista se queda arriba, para cambiar de periodo sin perder el fondo que se mira */
+#period {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  margin-top: 12px;
+  box-shadow: 0 0 0 6px var(--bg); /* tapa las filas que pasan por debajo */
+}
+
+/* Mismo alto aunque cambie el texto: si no, al final de la lista habría un salto */
+#note { min-height: 100px; }
 
 .segmented button {
   flex: 1;
