@@ -889,6 +889,67 @@ li + li .row::before {
   padding: 0 16px;
 }
 
+#composition { margin-top: 18px; }
+#composition .wide { margin-top: 0; }
+#composition .wide ~ .wide,
+#composition + .wide { margin-top: 10px; }
+
+.parts {
+  margin-top: 10px;
+  padding: 6px 16px 10px;
+  border-radius: 12px;
+  background: var(--card);
+}
+
+.parts div {
+  position: relative;
+  display: flex;
+  gap: 10px;
+  justify-content: space-between;
+  padding: 7px 0;
+  font-size: 15px;
+}
+
+.parts span { min-width: 0; }
+
+.parts b {
+  flex: none;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.parts .part-main { padding-bottom: 10px; }
+.parts .part-main,
+.parts .part-total { font-weight: 600; }
+
+.parts .part-main::after {
+  content: "";
+  position: absolute;
+  bottom: 3px;
+  left: 0;
+  width: var(--weight);
+  height: 4px;
+  border-radius: 2px;
+  background: var(--tint);
+}
+
+.parts .part-rest { color: var(--secondary); }
+.parts .part-rest::after { background: var(--faint); }
+
+.parts .part-detail {
+  padding: 2px 0 2px 12px;
+  color: var(--secondary);
+  font-size: 13px;
+}
+
+.parts .part-detail b { font-weight: 400; }
+
+.parts p {
+  margin: 6px 0 0;
+  color: var(--secondary);
+  font-size: 12px;
+}
+
 .years {
   width: 100%;
   margin-top: 10px;

@@ -14,6 +14,8 @@
   const MAX_RESEARCH = 10;       // activos en estudio que se recuerdan sin estar en la lista ni comparándose
   const REFRESH_MINUTES = 15;
   const CACHE_KEY = 'inversiones-valores-v1'; // valores descargados; se pueden volver a bajar
+  const COMPOSITION_KEY = 'inversiones-composicion-v1'; // regiones, sectores y valores de cada fondo; se pueden volver a bajar
+  const COMPOSITION_DAYS = 1;
   const KINDS = { fondo: 'Fondo', accion: 'Acción', etf: 'ETF' };
   const { isIsin, fold } = window.Market;
 
@@ -1016,9 +1018,91 @@
     $('years').replaceChildren(table);
   }
 
+  // ---------- Composición del fondo ----------
+
+  const PARTS = [['regions', 'composición geográfica', 'región'], ['holdings', 'cartera de valores', ''], ['sectors', 'sectores', 'sector']];
+
+  function savedCompositions() {
+    try {
+      return JSON.parse(localStorage.getItem(COMPOSITION_KEY)) ?? {};
+    } catch {
+      return {};
+    }
+  }
+
+  // Se pide al abrir el primer apartado. Sin conexión vale la última guardada, que lleva su fecha
+  async function loadComposition() {
+    const mine = sheet;
+    const { isin } = mine.asset;
+    const saved = savedCompositions()[isin];
+    if (saved && Date.now() - saved.checked < COMPOSITION_DAYS * 86400000) {
+      mine.composition = saved;
+      return;
+    }
+    mine.composition = 'loading';
+    try {
+      mine.composition = { ...await window.Market.composition(mine.asset), checked: Date.now() };
+      try {
+        localStorage.setItem(COMPOSITION_KEY, JSON.stringify({ ...savedCompositions(), [isin]: mine.composition }));
+      } catch { /* sin sitio: se volverá a pedir */ }
+    } catch {
+      mine.composition = saved ?? 'failed';
+    }
+    if (sheet === mine) renderComposition();
+  }
+
+  function compositionBox(key, noun) {
+    const box = make('div', 'parts');
+    const c = sheet.composition;
+    const say = (text) => box.append(make('p', '', text));
+    if (typeof c !== 'object') {
+      say(c === 'failed' ? 'No se ha podido cargar. Comprueba la conexión, oculta este apartado y vuelve a mostrarlo.' : 'Cargando…');
+      return box;
+    }
+    const rows = c[key];
+    if (!rows.length) {
+      say('El Financial Times no publica este dato para este activo.');
+      return box;
+    }
+    const add = ({ name, weight }, className) => {
+      const row = make('div', className);
+      row.style.setProperty('--weight', `${Math.min(Math.max(weight, 0), 100)}%`);
+      row.append(make('span', '', name), make('b', '', percent.format(weight / 100)));
+      box.append(row);
+    };
+    const sum = (list) => list.reduce((total, r) => total + r.weight, 0);
+    if (key === 'holdings') {
+      rows.forEach((r) => add(r, ''));
+      add({ name: `Suma de los ${rows.length}`, weight: sum(rows) }, 'part-total');
+      say('Fuente: Financial Times. Los fondos lo publican con retraso.');
+      return box;
+    }
+    rows.forEach((r) => add(r, key === 'sectors' || r.group ? 'part-main' : 'part-detail'));
+    const rest = 100 - sum(key === 'regions' ? rows.filter((r) => r.group) : rows);
+    if (rest >= 0.05) add({ name: `Sin ${noun} (bonos, liquidez y otros)`, weight: rest }, 'part-main part-rest');
+    say(`${c.date ? `A ${longDate(c.date)}. ` : ''}Fuente: Financial Times.`);
+    return box;
+  }
+
+  function renderComposition() {
+    $('composition').hidden = sheet.asset.kind === 'accion';
+    $('composition').replaceChildren(...PARTS.flatMap(([key, label, noun]) => {
+      const open = sheet.parts.includes(key);
+      const button = make('button', 'wide', `${open ? 'Ocultar' : 'Mostrar'} ${label}`);
+      button.type = 'button';
+      button.setAttribute('aria-expanded', String(open));
+      button.addEventListener('click', () => {
+        sheet.parts = open ? sheet.parts.filter((k) => k !== key) : [...sheet.parts, key];
+        if (!open && (!sheet.composition || sheet.composition === 'failed')) loadComposition();
+        renderComposition();
+      });
+      return open ? [button, compositionBox(key, noun)] : [button];
+    }));
+  }
+
   function openFund(asset) {
     const isNew = !isListed(asset.isin);
-    sheet = { asset, isNew, holding: holdingOf(asset.isin), range: 'year', years: false };
+    sheet = { asset, isNew, holding: holdingOf(asset.isin), range: 'year', years: false, parts: [], composition: null };
     if (isNew) sheet.holding = current === RESEARCH ? virtual({ type: '', buys: [] }) : { type: '', buys: [] };
     if (sheet.holding.research) sheet.range = '1';
     sheet.initial = sheet.holding;
@@ -1038,6 +1122,7 @@
       return stat(yearsLabel(years), ratio === null ? '—' : change.format(ratio), tone(ratio));
     }));
     renderFund();
+    renderComposition();
     renderYears();
     $('fund-sheet').showModal();
     renderChart();

@@ -239,5 +239,58 @@ window.Market = (() => {
     return { history, native: got.native, warnings };
   }
 
-  return { search, describe, update, isIsin, fold };
+  // ---------- Composición ----------
+
+  const REGIONS = {
+    Americas: 'América', 'United States': 'Estados Unidos', Canada: 'Canadá', 'Latin America': 'Latinoamérica',
+    'Greater Asia': 'Asia y Oceanía', Japan: 'Japón', Australasia: 'Australia y Nueva Zelanda', 'Developed Asia': 'Asia desarrollada', 'Emerging Asia': 'Asia emergente',
+    'Greater Europe': 'Europa', Eurozone: 'Zona euro', 'Europe - ex Euro': 'Resto de Europa', 'United Kingdom': 'Reino Unido',
+    'Emerging Europe': 'Europa emergente', 'Middle East': 'Oriente Medio', Africa: 'África',
+  };
+  const SECTORS = {
+    Technology: 'Tecnología', 'Financial Services': 'Finanzas', Healthcare: 'Salud', Industrials: 'Industria', 'Consumer Cyclical': 'Consumo cíclico',
+    'Consumer Defensive': 'Consumo básico', 'Communication Services': 'Comunicaciones', 'Basic Materials': 'Materiales', 'Real Estate': 'Inmobiliario',
+    Energy: 'Energía', Utilities: 'Suministros (luz, agua, gas)', Other: 'Otros',
+  };
+  const COUNTRIES = { Germany: 'Alemania', Spain: 'España', France: 'Francia', Italy: 'Italia', Japan: 'Japón', Portugal: 'Portugal', 'United States': 'Estados Unidos' };
+
+  // «Germany (Federal Republic Of) 0.5%» → «Alemania, bono al 0,5 %»: así no se confunde con el peso
+  function holdingName(text) {
+    const country = Object.keys(COUNTRIES).find((c) => new RegExp(`^${c} ?\\(`, 'i').test(text));
+    const named = country ? text.replace(/^[^)]*\)/, COUNTRIES[country]) : text;
+    return named
+      .replace(/\s+([\d.]+)%$/, (_, rate) => `, bono al ${rate.replace('.', ',')} %`)
+      .replace(/,? (Inc|Corp|Corporation|Company Limited|Co Ltd|Corp Ltd|Limited|Ltd|PLC|N\.?V|S\.?A|SE|AG)\.?$/i, '');
+  }
+
+  // Regiones, sectores y principales valores, en % del fondo: { regions, sectors, holdings, date }
+  async function composition(asset) {
+    const symbol = asset.symbol || `${asset.isin}:EUR`;
+    const page = new DOMParser().parseFromString(await relay(asset.kind === 'etf' ? '/composicion-etf' : '/composicion-fondo', { s: symbol }), 'text/html');
+    if (!page.title.includes(symbol)) throw new Error('página de otro activo');
+    const weight = (cell) => (/^-?[\d.]+%$/.test(cell?.textContent.trim() ?? '') ? parseFloat(cell.textContent) : 0);
+    const table = (box, names) => [...page.querySelectorAll(`${box} tbody tr`)].map((row) => {
+      const name = row.cells[0]?.textContent.trim() ?? '';
+      return { name: names[name] ?? name, weight: weight(row.cells[1]), group: /row--colored/.test(row.className) };
+    }).filter((r) => r.name && r.weight);
+    const regions = table('.mod-weightings__regions__table', REGIONS);
+    // La fuente agrupa por continentes; el nombre se ajusta a lo que hay dentro
+    const has = (name) => regions.some((r) => r.name === name);
+    for (const r of regions) {
+      if (r.name === 'América' && !has('Latinoamérica')) r.name = 'Norteamérica';
+      if (r.name === 'Europa' && has('Oriente Medio')) r.name = 'Europa y Oriente Medio';
+    }
+    const top = [...page.querySelectorAll('table')].find((t) => /^\s*Company/.test(t.querySelector('thead')?.textContent ?? ''));
+    const holdings = [...(top?.rows ?? [])].filter((row) => row.cells.length >= 3 && row.querySelector('td')).map((row) => ({
+      name: holdingName((row.cells[0].querySelector('a') ?? row.cells[0].firstChild)?.textContent.trim() ?? ''), weight: weight(row.cells[2]),
+    })).filter((r) => r.name && r.weight).slice(0, 10);
+    const day = [...page.querySelectorAll('.mod-disclaimer')].map((n) => n.textContent.match(/As of (\w{3})\w* (\d+) (\d{4})\. (?:Sectors|Regions)/)).find(Boolean);
+    const month = day ? MONTHS.findIndex((m) => m.startsWith(day[1])) + 1 : 0;
+    return {
+      regions, holdings, sectors: table('.mod-weightings__sectors__table', SECTORS),
+      date: month ? `${day[3]}-${String(month).padStart(2, '0')}-${day[2].padStart(2, '0')}` : '',
+    };
+  }
+
+  return { search, describe, update, composition, isIsin, fold };
 })();

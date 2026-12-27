@@ -14,6 +14,8 @@ const ROUTES = {
   '/fondo': [{ s: TICKER }, (p) => `https://markets.ft.com/data/funds/tearsheet/summary?s=${encodeURIComponent(p.s)}`, 86400],
   '/accion': [{ s: TICKER }, (p) => `https://markets.ft.com/data/equities/tearsheet/summary?s=${encodeURIComponent(p.s)}`, 86400],
   '/etf': [{ s: TICKER }, (p) => `https://markets.ft.com/data/etfs/tearsheet/summary?s=${encodeURIComponent(p.s)}`, 86400],
+  '/composicion-fondo': [{ s: TICKER }, (p) => `https://markets.ft.com/data/funds/tearsheet/holdings?s=${encodeURIComponent(p.s)}`, 86400],
+  '/composicion-etf': [{ s: TICKER }, (p) => `https://markets.ft.com/data/etfs/tearsheet/holdings?s=${encodeURIComponent(p.s)}`, 86400],
   '/valores': [{ id: /^\d{1,12}$/, desde: DAY, hasta: DAY }, (p) => `https://markets.ft.com/data/equities/ajax/get-historical-prices?startDate=${p.desde}&endDate=${p.hasta}&symbol=${p.id}`, 900],
 };
 
