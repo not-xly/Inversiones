@@ -8,7 +8,8 @@
   const EXAMPLE = { units: 100, start: '2024-05-20', isins: ['LU0996182563', 'LU1966822956', 'ES0182769002', 'ES0173311103', 'ES0110407097', 'LU1213836080'] };
   const STALE_DAYS = 8;
   const FIRST_YEAR = 2021; // el histórico por años empieza aquí y crece con cada año que se completa
-  const PERIODS = [3, 5, 10]; // años de las rentabilidades anualizadas
+  const PERIODS = [1, 3, 5, 10]; // años de las rentabilidades anualizadas
+  const yearsLabel = (n) => (n === 1 ? '1 año' : `${n} años`);
   const MAX_COMPARED = 4;
   const MAX_RESEARCH = 10;       // activos en estudio que se recuerdan sin estar en la lista ni comparándose
   const REFRESH_MINUTES = 15;
@@ -32,6 +33,8 @@
   const shortDate = (iso) => new Date(`${iso}T12:00:00`).toLocaleDateString('es-ES', { day: 'numeric', month: 'short' });
   const today = () => new Date().toLocaleDateString('sv');
   const isDate = (text) => /^\d{4}-\d\d-\d\d$/.test(text) && !Number.isNaN(Date.parse(text));
+  // Para mostrar las compras ya medidas: la más reciente arriba y las que no tienen fecha al final
+  const newestFirst = (buys) => [...buys.filter((b) => b.buy.start).reverse(), ...buys.filter((b) => !b.buy.start)];
   const byDate = (a, b) => ((a.start || '9') < (b.start || '9') ? -1 : a.start === b.start ? 0 : 1);
   const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 
@@ -45,7 +48,7 @@
   let draft = null;    // activo encontrado que aún no se ha guardado
   let loadError = false;
   let current = '';    // cartera a la vista; '' = Total, o RESEARCH
-  let period = 'all';  // lo que enseña la lista: 'all', 'day' o los meses de LIST_MONTHS
+  let period = 'all';  // lo que enseña la lista: 'all', 'year', 'day' o los meses de LIST_MONTHS
   const LIST_MONTHS = { 12: ['1 a', '1 año'], 6: ['6 m', '6 meses'], 3: ['3 m', '3 meses'] };
   let sheet = null;    // borrador de la ficha abierta
   let groupId = null;  // cartera que se está editando
@@ -321,20 +324,25 @@
     return { base, gain, later, partial, ratio: base ? gain / base : null };
   }
 
+  // El año en curso, el mismo para toda la lista: el del valor más reciente. En los primeros
+  // días de enero, los que aún no tengan valor del año nuevo salen a cero
+  const listYear = () => listed().map((a) => historyOf(a.isin).at(-1)?.[0] ?? '').sort().at(-1)?.slice(0, 4) || today().slice(0, 4);
+
   // El mismo activo con el cambio del periodo elegido. Cada uno se mide hasta su
   // último valor publicado, que no es del mismo día en todos
   function inPeriod(item, research) {
     const history = historyOf(item.asset.isin);
-    const none = { ...item, from: null, base: 0, gain: null, ratio: null };
+    const none = { ...item, base: 0, gain: null, ratio: null };
     if (history.length < 2) return none;
     const end = history.at(-1);
-    const then = period === 'day' ? history.at(-2) : valueAt(history, monthsBefore(end[0], Number(period)));
+    const wanted = period === 'day' ? history.at(-2)[0] : period === 'year' ? yearStart(listYear()) : monthsBefore(end[0], Number(period));
+    const then = valueAt(history, wanted);
     // Sin dinero invertido solo cuenta lo que ha hecho el activo
-    if (research || !item.value) return then ? { ...none, from: then[0], ratio: end[1] / then[1] - 1 } : none;
-    const since = then ? then[0] : monthsBefore(end[0], Number(period));
+    if (research || !item.value) return then ? { ...none, ratio: end[1] / then[1] - 1 } : none;
+    const since = then ? then[0] : wanted;
     const { base, gain, partial, ratio } = changeSince([item], since);
     if (ratio === null) return { ...none, missing: true };
-    return { ...item, from: item.start > since ? item.start : since, base, gain, ratio, missing: partial };
+    return { ...item, base, gain, ratio, missing: partial };
   }
 
   const sinceDate = () => data.since || `${today().slice(0, 4)}-01-01`;
@@ -631,33 +639,24 @@
     return makeRow(item.asset.name, details, item.last ? `${price.format(item.last[1])} €` : 'Sin datos', item.gain, item.ratio, () => openFund(item.asset), unitChange, yearlyReturn(item));
   }
 
+  // Cada cifra va en la misma línea que en «Desde compra», para que nada se mueva al cambiar de periodo
   function buildPeriodRow(item, research) {
-    const li = make('li');
-    const row = make('button', 'row');
-    row.type = 'button';
-    const top = make('span', 'row-line');
-    top.append(make('span', 'row-name', item.asset.name), make('span', `row-change ${tone(item.ratio ?? 0)}`, item.ratio === null ? '—' : change.format(item.ratio)));
-    const parts = [!item.last ? 'Sin datos' : research ? `${price.format(item.last[1])} €` : euro.format(item.value)];
-    if (item.from) parts.push(period === 'day' ? longDate(item.last[0]) : `Desde ${longDate(item.from)}`);
-    const bottom = make('span', 'row-line');
-    bottom.append(make('span', 'row-sub', parts.join(' · ')), item.gain === null ? '' : make('span', `row-gain ${tone(item.gain)}`, euroChange.format(item.gain)));
-    row.append(top, bottom);
-    row.addEventListener('click', () => openFund(item.asset));
-    li.append(row);
+    const value = !item.last ? 'Sin datos' : research ? `${price.format(item.last[1])} €` : euro.format(item.value);
+    const li = makeRow(item.asset.name, [item.value && !research ? `Peso ${percent.format(item.weight)}` : ''], value, item.gain, item.ratio, () => openFund(item.asset));
+    if (item.ratio === null) li.querySelectorAll('.row-line')[1].append(make('span', 'row-change', '—'));
     return li;
   }
 
-  function buildPeriodTotal(items, name) {
-    const base = items.reduce((sum, i) => sum + i.base, 0);
-    const gain = items.reduce((sum, i) => sum + (i.gain ?? 0), 0);
-    if (!base) return [];
+  function buildTotal(name, ratio, gain) {
+    const label = period === 'all' ? 'desde compra' : period === 'year' ? `en ${listYear()}` : period === 'day' ? 'último día' : LIST_MONTHS[period][1];
     const result = make('span', 'period-result');
-    result.append(make('span', `row-change ${tone(gain)}`, change.format(gain / base)), make('span', `row-gain ${tone(gain)}`, euroChange.format(gain)));
+    if (ratio === null) result.append(make('span', 'row-change', '—'));
+    else result.append(make('span', `row-change ${tone(gain)}`, change.format(ratio)), make('span', `row-gain ${tone(gain)}`, euroChange.format(gain)));
     const line = make('span', 'row-line');
-    line.append(make('span', 'row-name', `${name}, ${period === 'day' ? 'último día' : LIST_MONTHS[period][1]}`), result);
+    line.append(make('span', 'row-name', `${name}, ${label}`), result);
     const li = make('li', 'period-total');
     li.append(line);
-    return [li];
+    return li;
   }
 
   const ageInDays = (iso) => (Date.parse(today()) - Date.parse(iso)) / 86400000;
@@ -721,7 +720,7 @@
 
   function renderPeriods(count, research) {
     $('period').hidden = !count;
-    const options = [['all', research ? 'Desde inicio' : 'Desde compra'], ...['12', '6', '3'].map((n) => [n, LIST_MONTHS[n][0]]), ['day', 'Último día']];
+    const options = [['all', research ? 'Desde inicio' : 'Desde compra'], ['year', listYear()], ...['12', '6', '3'].map((n) => [n, LIST_MONTHS[n][0]]), ['day', '1 d']];
     segmented($('period'), options, period, (id) => {
       period = id;
       render();
@@ -745,30 +744,31 @@
     $('list').hidden = !p.items.length;
     renderPeriods(p.items.length, research);
     renderOrder(p.items.length, research);
-    if (period === 'all') {
-      $('list').replaceChildren(...sorted(p.items, research).map(research ? buildResearchRow : buildRow));
-      renderNote(p);
-      return;
+    const all = period === 'all';
+    const items = sorted(all ? p.items : p.items.map((i) => inPeriod(i, research)), research);
+    const rows = items.map((i) => (!all ? buildPeriodRow(i, research) : research ? buildResearchRow(i) : buildRow(i)));
+    if (!research && items.length > 1) {
+      const base = all ? p.cost : items.reduce((sum, i) => sum + i.base, 0);
+      const gain = all ? p.gain : items.reduce((sum, i) => sum + (i.gain ?? 0), 0);
+      rows.unshift(buildTotal(group ? 'Cartera' : 'Todo', base ? gain / base : null, gain));
     }
-    const items = sorted(p.items.map((i) => inPeriod(i, research)), research);
-    const total = research || items.length < 2 ? [] : buildPeriodTotal(items, group ? 'Cartera' : 'Todo');
-    $('list').replaceChildren(...total, ...items.map((i) => buildPeriodRow(i, research)));
+    $('list').replaceChildren(...rows);
     renderNote({ ...p, items });
   }
 
   // ---------- Gráfico ----------
 
-  const RANGES = [['start', 'Inicio'], ['year', 'Este año'], ['month', '1 m'], ['1', '1 a'], ['5', '5 a'], ['10', '10 a']];
+  const RANGES = [['year', 'Este año'], ['month', '1 m'], ['months', '3 m'], ['1', '1 a'], ['3', '3 a'], ['5', '5 a'], ['10', '10 a']];
 
-  function seriesFor(range, start) {
+  function seriesFor(range) {
     const history = historyOf(sheet.asset.isin);
     const last = history.at(-1);
     if (!last) return [];
-    let from = start;
-    if (range === 'year') from = yearStart(last[0]);
-    else if (range === 'month') from = monthsBefore(last[0], 1);
-    else if (range !== 'start') from = yearsBefore(last[0], Number(range));
-    const first = from && valueAt(history, from);
+    const from = range === 'year' ? yearStart(last[0])
+      : range === 'month' ? monthsBefore(last[0], 1)
+      : range === 'months' ? monthsBefore(last[0], 3)
+      : yearsBefore(last[0], Number(range));
+    const first = valueAt(history, from);
     return first ? history.slice(history.indexOf(first)) : history;
   }
 
@@ -853,7 +853,7 @@
   }
 
   function renderChart() {
-    const points = seriesFor(sheet.range, measure(sheet.asset, sheet.holding).start);
+    const points = seriesFor(sheet.range);
     // El año del último valor, que en los primeros días de enero aún puede ser el anterior
     const year = historyOf(sheet.asset.isin).at(-1)?.[0].slice(0, 4);
     segmented($('ranges'), RANGES.map(([id, label]) => [id, id === 'year' && year ? year : label]), sheet.range, (range) => {
@@ -922,8 +922,9 @@
     );
     $('buys-title').textContent = research ? 'Seguimiento' : m.units ? `Compras · ${amount.format(m.units)} ${unitsName(m.units)}` : 'Compras';
     $('buys').hidden = !m.buys.length;
-    $('buys').replaceChildren(...m.buys.map((b, index) => {
+    $('buys').replaceChildren(...newestFirst(m.buys).map((b) => {
       const { units, start } = b.buy;
+      const index = m.buys.indexOf(b); // su sitio en los datos guardados
       if (research) {
         return makeRow(start ? longDate(start) : 'Sin fecha', ['Compra virtual de una ' + unitsName(1)], m.last ? `${price.format(b.value)} €` : 'Sin datos', b.gain, b.ratio, () => openBuy(index), unitChange);
       }
@@ -941,7 +942,7 @@
       const { type, buys } = sheet.holding;
       sheet.holding = id ? virtual({ type, buys: sheet.other ?? [] }) : { type, buys: sheet.other ?? [] };
       sheet.other = buys; // por si se vuelve a la otra opción
-      sheet.range = id ? '1' : 'start';
+      sheet.range = id ? '1' : 'year';
       renderFund();
       renderChart();
     });
@@ -999,9 +1000,9 @@
 
   function openFund(asset) {
     const isNew = !isListed(asset.isin);
-    sheet = { asset, isNew, holding: holdingOf(asset.isin), range: 'start', years: false };
+    sheet = { asset, isNew, holding: holdingOf(asset.isin), range: 'year', years: false };
     if (isNew) sheet.holding = current === RESEARCH ? virtual({ type: '', buys: [] }) : { type: '', buys: [] };
-    if (sheet.holding.research) sheet.range = '1'; // recién añadido, desde el inicio aún no hay gráfico
+    if (sheet.holding.research) sheet.range = '1';
     sheet.initial = sheet.holding;
     $('fund-title').textContent = asset.name;
     $('fund-meta').textContent = metaOf(asset);
@@ -1016,7 +1017,7 @@
     $('fund-warning').textContent = problem;
     $('annual').replaceChildren(...PERIODS.map((years) => {
       const ratio = annualized(asset.isin, years);
-      return stat(`${years} años`, ratio === null ? '—' : change.format(ratio), tone(ratio));
+      return stat(yearsLabel(years), ratio === null ? '—' : change.format(ratio), tone(ratio));
     }));
     renderFund();
     renderYears();
@@ -1192,7 +1193,7 @@
     if (!commit({ ...data, groups, holdings: { ...data.holdings, [asset.isin]: next } })) return;
     current = leaving ? '' : RESEARCH;
     sheet.holding = next;
-    sheet.range = leaving ? 'start' : '1';
+    sheet.range = leaving ? 'year' : '1';
     $('fund-bar').textContent = leaving ? 'Ficha' : 'Investigación';
     renderFund();
     renderChart();
@@ -1513,7 +1514,7 @@
     const byYear = assets.map((a) => yearly(a.isin));
     const years = [...new Set(byYear.flat().map((y) => y.year))].sort((a, b) => b - a);
     $('compare-table').replaceChildren(
-      ...table('Rentabilidad anualizada', PERIODS.map((n) => [`${n} años`, assets.map((a) => annualized(a.isin, n))])),
+      ...table('Rentabilidad anualizada', PERIODS.map((n) => [yearsLabel(n), assets.map((a) => annualized(a.isin, n))])),
       ...table('Rentabilidad por años', years.map((year) =>
         [byYear.flat().some((y) => y.year === year && y.running) ? `${year}*` : String(year), byYear.map((rows) => rows.find((y) => y.year === year)?.ratio ?? null)])),
       make('p', 'hint', '* Hasta el último valor publicado. El guion indica que el activo no tiene datos de todo ese periodo.'),
@@ -1616,7 +1617,7 @@
 
     const buys = [head(['Activo', 'ISIN o símbolo', 'Fecha de compra', 'Participaciones', 'Valor de compra', 'Compra', 'Valor actual', 'Importe actual', 'Ganancia', 'Rentabilidad'])];
     for (const i of all[0].p.items) {
-      for (const b of i.buys) {
+      for (const b of newestFirst(i.buys)) {
         buys.push([
           i.asset.name, i.asset.code || i.asset.isin, cell(b.buy.start || null, 'date'), cell(b.buy.units, 'num'), cell(b.from?.[1], 'num'),
           cell(b.cost, 'euro'), cell(i.last?.[1], 'num'), cell(b.value, 'euro'), cell(b.gain, 'euro'), cell(b.ratio, 'pct'),
@@ -1639,7 +1640,7 @@
       }
       years.push([]);
     }
-    const annual = [head(['Activo', 'ISIN', 'Hasta', ...PERIODS.map((n) => `${n} años`)])];
+    const annual = [head(['Activo', 'ISIN', 'Hasta', ...PERIODS.map(yearsLabel)])];
     for (const asset of listed()) {
       annual.push([asset.name, asset.code || asset.isin, cell(historyOf(asset.isin).at(-1)?.[0], 'date'), ...PERIODS.map((n) => {
         const ratio = annualized(asset.isin, n);
@@ -1651,7 +1652,7 @@
       { name: 'Compras', rows: buys, widths: [30, 16, 16, 15, 16, 16, 13, 16, 16, 13] },
       { name: 'Investigación', rows: research, widths: [30, 16, 13, 14, 21, 13, 13, 13] },
       { name: 'Reparto por tipo', rows: split, widths: [16, 18, 16, 10] },
-      { name: 'Rentabilidad anualizada', rows: annual, widths: [30, 16, 13, 12, 12, 12] },
+      { name: 'Rentabilidad anualizada', rows: annual, widths: [30, 16, 13, 12, 12, 12, 12] },
       { name: 'Histórico por años', rows: years, widths: [30, 16, 22, 16, 14] },
     ];
   }

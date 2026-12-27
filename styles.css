@@ -475,6 +475,12 @@ li + li .row::before {
 
 .row:active { background: var(--fill); }
 
+/* Todas las filas de la lista miden lo mismo en cualquier periodo: tres líneas */
+#list .row {
+  justify-content: flex-start;
+  height: 78px;
+}
+
 .row-line {
   display: flex;
   gap: 10px;
@@ -530,6 +536,7 @@ li + li .row::before {
 .row-yearly {
   color: var(--secondary);
   font-size: 13px;
+  line-height: 1; /* que no haga más alta su línea */
   font-weight: 400;
 }
 
@@ -658,6 +665,13 @@ li + li .row::before {
 }
 
 .stats b.soft { font-weight: 400; }
+
+#annual {
+  grid-template-columns: repeat(4, 1fr);
+  column-gap: 4px;
+}
+
+#annual b { font-size: 15px; }
 
 #dest { margin: 0 0 12px; }
 
