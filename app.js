@@ -7,8 +7,9 @@
   // Datos del ejemplo inicial; se cambian en la ficha de cada activo
   const EXAMPLE = { units: 100, start: '2024-05-20', isins: ['LU0996182563', 'LU1966822956', 'ES0182769002', 'ES0173311103', 'ES0110407097', 'LU1213836080'] };
   const STALE_DAYS = 8;
-  const FIRST_YEAR = 2021; // el histórico por años empieza aquí y crece con cada año que se completa
-  const PERIODS = [1, 3, 5, 10]; // años de las rentabilidades anualizadas
+  const FIRST_YEAR = 2017; // primer año con el cierre anterior conocido: los valores empiezan en diciembre de 2016
+  const MAX_YEARS = 10;    // años completos del histórico, además del año en curso
+  const PERIODS = [1, 3, 5, 7, 10]; // años de las rentabilidades anualizadas
   const yearsLabel = (n) => (n === 1 ? '1 año' : `${n} años`);
   const MAX_COMPARED = 4;
   const MAX_RESEARCH = 10;       // activos en estudio que se recuerdan sin estar en la lista ni comparándose
@@ -369,14 +370,14 @@
     };
   }
 
-  // Rentabilidad de los 5 años completos anteriores y de lo que va de año
+  // Rentabilidad de hasta 10 años completos y de lo que va de año; null en los años sin datos
   function yearly(isin) {
     const closes = values?.funds?.[isin]?.closes ?? {};
     const last = historyOf(isin).at(-1);
     if (!last) return [];
     const year = Number(last[0].slice(0, 4));
     const rows = [];
-    for (let y = year; y >= FIRST_YEAR; y--) {
+    for (let y = year; y >= Math.max(FIRST_YEAR, year - MAX_YEARS); y--) {
       const end = y === year ? last[1] : closes[y];
       const begin = closes[y - 1];
       rows.push({ year: y, running: y === year, end: end ?? null, ratio: end && begin ? end / begin - 1 : null });
@@ -1766,7 +1767,7 @@
       { name: 'Compras', rows: buys, widths: [30, 16, 16, 15, 16, 16, 13, 16, 16, 13] },
       { name: 'Investigación', rows: research, widths: [30, 16, 13, 14, 21, 13, 13, 13] },
       { name: 'Reparto por tipo', rows: split, widths: [16, 18, 16, 10] },
-      { name: 'Rentabilidad anualizada', rows: annual, widths: [30, 16, 13, 12, 12, 12, 12] },
+      { name: 'Rentabilidad anualizada', rows: annual, widths: [30, 16, 13, ...PERIODS.map(() => 12)] },
       { name: 'Histórico por años', rows: years, widths: [30, 16, 22, 16, 14] },
     ];
   }

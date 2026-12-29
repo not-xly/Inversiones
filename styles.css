@@ -676,12 +676,14 @@ li + li .row::before {
 
 .stats b.soft { font-weight: 400; }
 
+/* Cinco cifras en una fila: la letra se ajusta al ancho del móvil */
 #annual {
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(5, auto);
+  justify-content: space-between;
   column-gap: 4px;
 }
 
-#annual b { font-size: 15px; }
+#annual b { font-size: clamp(11px, 3.4vw, 14px); }
 
 #dest { margin: 0 0 12px; }
 
